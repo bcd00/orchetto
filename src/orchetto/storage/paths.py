@@ -47,6 +47,29 @@ ORCHETTO_DIR_NAME = ".orchetto"
 # Files/dirs that indicate a workspace root when ``.orchetto/`` is absent.
 _WORKSPACE_MARKERS: tuple[str, ...] = ("pyproject.toml", ".git", "setup.py", "setup.cfg")
 
+# Characters that are unsafe in filesystem path components.
+_UNSAFE_CHARS = '/\\:*?"<>|' + "\x00"
+
+
+def normalize_asset_name(name: str) -> str:
+    """Normalize a logical asset name into a filesystem-safe path component.
+
+    Replaces path separators and other characters that are invalid in
+    filesystem directory names (``/ \\ : * ? " < > |`` and null) with
+    underscores.  Already-safe names (e.g. ``customers.cleaned``) are
+    returned unchanged.
+
+    Args:
+        name: Logical asset name.
+
+    Returns:
+        A filesystem-safe string suitable for use as a directory name.
+    """
+    result = name
+    for ch in _UNSAFE_CHARS:
+        result = result.replace(ch, "_")
+    return result
+
 
 def utc_now_iso() -> str:
     """Return the current UTC time as an ISO-8601 string."""
@@ -164,7 +187,7 @@ class StoragePaths:
     # ------------------------------------------------------------------
 
     def artefact_dir(self, asset_name: str) -> Path:
-        return self.artefacts_dir / asset_name
+        return self.artefacts_dir / normalize_asset_name(asset_name)
 
     def artefact_versions_dir(self, asset_name: str) -> Path:
         return self.artefact_dir(asset_name) / "versions"

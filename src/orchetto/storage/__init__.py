@@ -25,7 +25,10 @@ from __future__ import annotations
 from orchetto.storage.artefacts import (
     allocate_output_path,
     create_artefact_version_dir,
+    get_latest_artefact,
+    list_artefact_versions,
     load_artefact_record,
+    register_artefact,
     save_artefact_record,
 )
 from orchetto.storage.events import append_event, read_events
@@ -35,7 +38,12 @@ from orchetto.storage.indexes import (
     update_assets_index,
     update_runs_index,
 )
-from orchetto.storage.paths import StoragePaths, detect_workspace_root, setup_storage
+from orchetto.storage.paths import (
+    StoragePaths,
+    detect_workspace_root,
+    normalize_asset_name,
+    setup_storage,
+)
 from orchetto.storage.runs import (
     create_run_dir,
     load_run_record,
@@ -51,12 +59,16 @@ __all__ = [
     "create_artefact_version_dir",
     "create_run_dir",
     "detect_workspace_root",
+    "get_latest_artefact",
+    "list_artefact_versions",
     "load_artefact_record",
     "load_assets_index",
     "load_run_record",
     "load_runs_index",
+    "normalize_asset_name",
     "read_events",
     "read_json",
+    "register_artefact",
     "save_artefact_record",
     "save_run_record",
     "setup_storage",

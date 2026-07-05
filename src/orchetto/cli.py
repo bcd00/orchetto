@@ -263,6 +263,48 @@ def inspect_run(
             typer.echo(f"    {art}")
 
 
+@inspect_app.command("asset")
+def inspect_asset(
+    asset_name: Annotated[str, typer.Argument(help="Asset name to inspect.")],
+) -> None:
+    """Display version history for a registered asset."""
+    from orchetto.errors import PipelineError
+    from orchetto.storage import list_artefact_versions, setup_storage
+
+    try:
+        paths = setup_storage()
+        versions = list_artefact_versions(paths, asset_name)
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    if not versions:
+        typer.secho(f"No versions found for asset '{asset_name}'.", fg=typer.colors.YELLOW)
+        raise typer.Exit(code=1)
+
+    # versions is sorted oldest-first, so the last entry is the latest.
+    latest = versions[-1]
+
+    typer.echo(f"Asset: {asset_name}")
+    typer.echo(f"  versions: {len(versions)}")
+    if latest:
+        typer.echo(f"  latest:   {latest.run_id}")
+        typer.echo(f"    produced by: {latest.producer_step}")
+        typer.echo(f"    format:      {latest.format or '(none)'}")
+        typer.echo(f"    path:        {latest.path}")
+        if latest.hash:
+            typer.echo(f"    hash:        {latest.hash}")
+        if latest.size_bytes is not None:
+            typer.echo(f"    size:        {latest.size_bytes} bytes")
+        typer.echo(f"    created:     {latest.created_at}")
+    typer.echo()
+    typer.echo(f"{'RUN ID':<32} {'FORMAT':<10} {'CREATED':<24} HASH")
+    for v in versions:
+        fmt = v.format or "-"
+        hash_val = v.hash or "-"
+        typer.echo(f"{v.run_id:<32} {fmt:<10} {v.created_at:<24} {hash_val}")
+
+
 # ---------------------------------------------------------------------------
 # Graph rendering helpers
 # ---------------------------------------------------------------------------

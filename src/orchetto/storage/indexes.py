@@ -101,8 +101,8 @@ def update_assets_index(paths: StoragePaths, record: ArtefactRecord) -> Path:
 
     The index tracks, per asset name:
     * ``producer_step`` – the step that produces the asset.
-    * ``latest_run_id`` / ``latest_created_at`` – pointers to the most
-      recently registered version.
+    * ``latest_run_id`` / ``latest_created_at`` – pointers to the version
+      with the newest ``created_at`` (recomputed on every update).
     * ``versions`` – a list of per-run version entries.
 
     If a version with the same ``run_id`` already exists, it is replaced.
@@ -145,8 +145,17 @@ def update_assets_index(paths: StoragePaths, record: ArtefactRecord) -> Path:
     else:
         versions.append(version_entry)
 
-    entry["latest_run_id"] = record.run_id
-    entry["latest_created_at"] = record.created_at
+    # Recompute the latest pointer from all versions so it always
+    # reflects the newest created_at, not registration order.
+    if versions:
+        latest_version = max(
+            versions, key=lambda v: (v.get("created_at") or "", v.get("run_id") or "")
+        )
+        entry["latest_run_id"] = latest_version.get("run_id")
+        entry["latest_created_at"] = latest_version.get("created_at")
+    else:
+        entry["latest_run_id"] = None
+        entry["latest_created_at"] = None
 
     path = paths.assets_index_file
     write_json_atomic(path, index)
