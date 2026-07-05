@@ -1,0 +1,153 @@
+"""Runs and assets indexes.
+
+Two index files are maintained under ``.orchetto/indexes/``:
+
+* ``runs.json`` – a quick-lookup summary of every recorded run.
+* ``assets.json`` – per-asset version tracking with latest-version pointers.
+
+Both indexes use a read-modify-write pattern with atomic writes.  The
+format is versioned to allow future schema evolution.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from orchetto.model.artefact import ArtefactRecord
+from orchetto.model.run import RunRecord
+from orchetto.storage.paths import StoragePaths
+from orchetto.storage.runs import read_json, write_json_atomic
+
+__all__ = [
+    "load_assets_index",
+    "load_runs_index",
+    "update_assets_index",
+    "update_runs_index",
+]
+
+_INDEX_VERSION = 1
+
+
+# ---------------------------------------------------------------------------
+# Runs index
+# ---------------------------------------------------------------------------
+
+
+def load_runs_index(paths: StoragePaths) -> dict[str, Any]:
+    """Load the runs index, returning an empty structure if absent.
+
+    Returns:
+        A dict with ``"version"`` and ``"runs"`` keys.
+    """
+    path = paths.runs_index_file
+    if not path.exists():
+        return {"version": _INDEX_VERSION, "runs": {}}
+    data = read_json(path)
+    if not isinstance(data, dict) or "runs" not in data:
+        return {"version": _INDEX_VERSION, "runs": {}}
+    return data
+
+
+def update_runs_index(paths: StoragePaths, record: RunRecord) -> Path:
+    """Add or update a run entry in the runs index.
+
+    A summary of the :class:`RunRecord` (key fields only) is stored under
+    ``runs[run_id]``.
+
+    Args:
+        paths: :class:`StoragePaths` instance.
+        record: The run record to index.
+
+    Returns:
+        The path to the written ``runs.json`` file.
+    """
+    index = load_runs_index(paths)
+    index.setdefault("runs", {})[record.run_id] = {
+        "run_id": record.run_id,
+        "pipeline_name": record.pipeline_name,
+        "status": record.status,
+        "mode": record.mode,
+        "targets": list(record.targets),
+        "created_at": record.created_at,
+    }
+    path = paths.runs_index_file
+    write_json_atomic(path, index)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Assets index
+# ---------------------------------------------------------------------------
+
+
+def load_assets_index(paths: StoragePaths) -> dict[str, Any]:
+    """Load the assets index, returning an empty structure if absent.
+
+    Returns:
+        A dict with ``"version"`` and ``"assets"`` keys.
+    """
+    path = paths.assets_index_file
+    if not path.exists():
+        return {"version": _INDEX_VERSION, "assets": {}}
+    data = read_json(path)
+    if not isinstance(data, dict) or "assets" not in data:
+        return {"version": _INDEX_VERSION, "assets": {}}
+    return data
+
+
+def update_assets_index(paths: StoragePaths, record: ArtefactRecord) -> Path:
+    """Add or update an artefact version in the assets index.
+
+    The index tracks, per asset name:
+    * ``producer_step`` – the step that produces the asset.
+    * ``latest_run_id`` / ``latest_created_at`` – pointers to the most
+      recently registered version.
+    * ``versions`` – a list of per-run version entries.
+
+    If a version with the same ``run_id`` already exists, it is replaced.
+
+    Args:
+        paths: :class:`StoragePaths` instance.
+        record: The artefact record to index.
+
+    Returns:
+        The path to the written ``assets.json`` file.
+    """
+    index = load_assets_index(paths)
+    assets: dict[str, Any] = index.setdefault("assets", {})
+
+    entry = assets.setdefault(
+        record.asset_name,
+        {
+            "producer_step": record.producer_step,
+            "latest_run_id": None,
+            "latest_created_at": None,
+            "versions": [],
+        },
+    )
+    entry["producer_step"] = record.producer_step
+
+    version_entry: dict[str, Any] = {
+        "run_id": record.run_id,
+        "path": record.path,
+        "format": record.format,
+        "hash": record.hash,
+        "size_bytes": record.size_bytes,
+        "created_at": record.created_at,
+    }
+
+    versions: list[dict[str, Any]] = entry["versions"]
+    for i, v in enumerate(versions):
+        if v.get("run_id") == record.run_id:
+            versions[i] = version_entry
+            break
+    else:
+        versions.append(version_entry)
+
+    entry["latest_run_id"] = record.run_id
+    entry["latest_created_at"] = record.created_at
+
+    path = paths.assets_index_file
+    write_json_atomic(path, index)
+    return path
