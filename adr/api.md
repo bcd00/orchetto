@@ -443,7 +443,7 @@ class RunRecord:
 
 ```python
 @dataclass
-class ArtifactRecord:
+class ArtefactRecord:
     asset_name: str
     run_id: str
     producer_step: str
@@ -459,7 +459,7 @@ class ArtifactRecord:
 
 This is important if you want agent-friendly execution.
 
-Phase 1: domain + graph
+Phase 1: domain and graph
 - implement core models
 - implement Python API constructors
 - implement graph builder/validator
@@ -472,9 +472,9 @@ Phase 2: local run state
 - implement event/log writing
 - implement run id generation
 
-Phase 3: artifact registry
+Phase 3: artefact registry
 - implement asset version records
-- implement path resolution for versioned artifacts
+- implement path resolution for versioned artefacts
 - implement simple hashing
 - implement `inspect asset`
 
@@ -499,7 +499,7 @@ Phase 7: detached mode
 - pid file
 - follow logs
 
-Phase 8: SQL + rendering
+Phase 8: SQL and rendering
 - add SQL executor
 - add notebook html/pdf render outputs
 
@@ -607,7 +607,7 @@ Include:
 - external assets
 - notebook + bash + python steps
 - `.orchetto/` directory
-- versioned artifacts
+- versioned artefacts
 - run id/context
 - graph validation
 - live logs
@@ -629,7 +629,7 @@ Model the system around:
 - run-scoped execution records
 - versioned asset materializations
 
-And expose a very small runtime API:
+And expose a tiny runtime API:
 - `ctx`
 - `load()`
 - `save()`

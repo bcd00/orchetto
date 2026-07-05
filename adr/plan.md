@@ -1,4 +1,4 @@
-# Plan - v0.1
+# Plan – v0.1
 
 It is structured as:
 - phases
@@ -24,7 +24,7 @@ Build in this order:
 3. `.orchetto/` state management
 4. CLI skeleton
 5. Run planning
-6. Artifact registry
+6. Artefact registry
 7. Python/Bash execution
 8. Notebook runtime API
 9. Notebook execution
@@ -55,7 +55,7 @@ src/
       __init__.py
       defs.py
       run.py
-      artifact.py
+      artefact.py
       validation.py
 
     graph/
@@ -68,7 +68,7 @@ src/
       __init__.py
       paths.py
       runs.py
-      artifacts.py
+      artefacts.py
       indexes.py
       events.py
 
@@ -152,7 +152,7 @@ Define the stable internal data structures.
 Files:
 - `model/defs.py`
 - `model/run.py`
-- `model/artifact.py`
+- `model/artefact.py`
 - `model/validation.py`
 - `errors.py`
 
@@ -162,7 +162,7 @@ Tasks:
 3. Define `StepDef`
 4. Define `PipelineDef`
 5. Define `RunRecord`
-6. Define `ArtifactRecord`
+6. Define `ArtefactRecord`
 7. Define `ValidationResult`
 8. Define core exceptions
 
@@ -177,7 +177,7 @@ Suggested exceptions:
 Implementation notes:
 - use frozen dataclasses where possible
 - normalize fields to plain built-in types
-- avoid runtime behavior in model layer
+- avoid runtime behaviour in model layer
 
 Acceptance criteria:
 - unit tests for dataclass construction
@@ -302,7 +302,7 @@ Create a stable local storage abstraction.
 Files:
 - `storage/paths.py`
 - `storage/runs.py`
-- `storage/artifacts.py`
+- `storage/artefacts.py`
 - `storage/indexes.py`
 - `storage/events.py`
 
@@ -312,7 +312,7 @@ Tasks:
 3. Implement run directory creation
 4. Implement JSON read/write helpers
 5. Implement JSONL event append helper
-6. Implement artifact directory helpers
+6. Implement artefact directory helpers
 7. Implement indexes:
    - runs index
    - assets index
@@ -324,7 +324,7 @@ Path helper API should expose:
 - logs dir
 - executed dir
 - validations dir
-- artifacts dir
+- artefacts dir
 - indexes dir
 - pid file path
 
@@ -338,7 +338,7 @@ Acceptance criteria:
 - calling storage setup creates `.orchetto/`
 - run record can be persisted and loaded
 - events can be appended to JSONL
-- artifact version directory can be created
+- artefact version directory can be created
 
 IX. Phase 6: run id generation and run records
 
@@ -362,7 +362,7 @@ Tasks:
 5. Update global run index
 
 Suggested `run_id` format:
-- timestamp + short random suffix
+- timestamp and short random suffix
 - e.g. `2026-07-05T13-40-12Z_ab12cd`
 
 Optional helper:
@@ -450,38 +450,38 @@ Acceptance criteria:
 - planner returns correct ordered steps for normal and exclusive modes
 - plan is serializable and can be logged
 
-XII. Phase 9: artifact registry and path materialization
+XII. Phase 9: artefact registry and path materialization
 
 Goal:
 Support logical assets with run-scoped physical paths.
 
 Files:
-- `storage/artifacts.py`
-- `model/artifact.py`
+- `storage/artefacts.py`
+- `model/artefact.py`
 
 Tasks:
 1. Implement asset name normalization for filesystem paths
 2. Compute materialization directory:
-   - `.orchetto/artifacts/<asset_name>/versions/<run_id>/`
-3. Create `ArtifactRecord`
-4. Register artifact versions
+   - `.orchetto/artefacts/<asset_name>/versions/<run_id>/`
+3. Create `ArtefactRecord`
+4. Register artefact versions
 5. Maintain asset index with latest version references
 
 Design decision:
-For MVP, store physical artifacts under `.orchetto/artifacts/`.
+For MVP, store physical artefacts under `.orchetto/artefacts/`.
 This avoids complexity around arbitrary output paths.
 
 Later, support custom path templates.
 
 Functions to implement:
 - `allocate_output_path(asset_name, run_id, format)`
-- `register_artifact(record)`
-- `get_latest_artifact(asset_name)`
-- `list_artifact_versions(asset_name)`
+- `register_artefact(record)`
+- `get_latest_artefact(asset_name)`
+- `list_artefact_versions(asset_name)`
 
 Acceptance criteria:
-- an artifact version directory is created per run
-- artifact record is persisted
+- an artefact version directory is created per run
+- artefact record is persisted
 - `inspect asset` can read its version history
 
 XIII. Phase 10: runtime API contract
@@ -540,7 +540,7 @@ Keep MVP simple:
 Acceptance criteria:
 - a subprocess can import `orchetto.runtime_api` and see the correct `ctx.run_id`
 - `save()` writes to the allocated output path and registers metadata
-- `load()` reads upstream artifact from registered path
+- `load()` reads upstream artefact from registered path
 
 XIV. Phase 11: Python step executor
 
@@ -606,7 +606,7 @@ Tasks:
 Acceptance criteria:
 - a bash step can read env vars and produce a file output
 - logs stream correctly
-- artifact gets registered if produced through expected output path
+- artefact gets registered if produced through expected output path
 
 XVI. Phase 13: execution engine
 
@@ -670,7 +670,7 @@ Tasks:
    - step outputs
 4. Persist validation results in:
    - run validations dir
-   - artifact metadata if useful
+   - artefact metadata if useful
 5. Treat failures as configurable:
    - MVP: fail step on validator `fail`
 
@@ -686,7 +686,7 @@ Acceptance criteria:
 XVIII. Phase 15: external asset support in execution
 
 Goal:
-Resolve pipeline inputs that are not produced by steps.
+Resolve pipeline inputs that steps do not produce.
 
 Tasks:
 1. Register external assets in graph builder
@@ -756,7 +756,7 @@ If agent time is limited, support:
 - Jupytext integration later
 
 Acceptance criteria:
-- clear user behavior for `.ipynb`
+- clear user behaviour for `.ipynb`
 - no ambiguous magic for `.py`
 
 XXI. Phase 18: CLI run command
@@ -780,7 +780,7 @@ Tasks:
 6. Print summary:
    - run id
    - steps run/cached/skipped/failed
-   - artifact locations
+   - artefact locations
 
 Acceptance criteria:
 - a user can execute a sample pipeline from CLI
@@ -812,7 +812,7 @@ Example event types:
 - `step_failed`
 - `validation_passed`
 - `validation_failed`
-- `artifact_registered`
+- `artefact_registered`
 - `run_finished`
 
 Acceptance criteria:
@@ -860,7 +860,7 @@ Tasks:
    - mode
    - targets
    - step outcomes
-   - produced artifacts
+   - produced artefacts
    - validation results
 2. Display asset summary:
    - producing step
@@ -893,7 +893,7 @@ Tasks:
    - `orchetto graph --assets --dot`
 
 Recommendation:
-DOT export is high leverage and cheap.
+DOT export is high leverage and low overhead.
 
 Acceptance criteria:
 - graph output is understandable
@@ -903,7 +903,7 @@ Acceptance criteria:
 XXVI. Phase 23: caching and changed-only execution
 
 Goal:
-Add selective rebuild behavior.
+Add selective rebuild behaviour.
 
 Files:
 - `runtime/cache.py`
@@ -912,7 +912,7 @@ Tasks:
 1. Compute step fingerprint from:
    - step source hash
    - params hash
-   - upstream artifact hashes
+   - upstream artefact hashes
 2. Persist step execution cache records
 3. Mark planned steps as cached when fingerprints match
 4. Implement `--changed-only`
@@ -926,7 +926,7 @@ Do not conflate:
 
 In MVP:
 - cache hit means skip execution
-- output references reuse prior artifact version metadata
+- output references reuse prior artefact version metadata
 
 Acceptance criteria:
 - unchanged steps are skipped in normal mode
@@ -936,7 +936,7 @@ Acceptance criteria:
 XXVII. Phase 24: exclusive execution semantics
 
 Goal:
-Support your desired non-forcing behavior.
+Support your desired non-forcing behaviour.
 
 Tasks:
 1. Finalize `--exclusively`
@@ -947,7 +947,7 @@ Tasks:
 
 Acceptance criteria:
 - `orchetto run step_x --exclusively` only runs `step_x`
-- if upstream artifacts are present, step works
+- if upstream artefacts are present, step works
 - if not, user gets explicit missing-input error
 
 XXVIII. Phase 25: run diffing
@@ -963,7 +963,7 @@ Tasks:
 2. Compare:
    - step outcomes
    - produced assets
-   - artifact hashes
+   - artefact hashes
    - validation results
 3. Show summary:
    - added assets
@@ -999,7 +999,7 @@ Example:
 - DuckDB or SQLite first
 
 Acceptance criteria:
-- SQL step can produce a file-based artifact or named table
+- SQL step can produce a file-based artefact or named table
 - logs/errors are visible
 
 XXX. Phase 27: notebook renderers
@@ -1012,7 +1012,7 @@ Tasks:
    - executed `.ipynb`
    - optional `.html`
    - optional `.pdf`
-2. Register render artifacts as normal asset versions
+2. Register render artefacts as normal asset versions
 3. Keep rendering decoupled from notebook execution result where possible
 
 Recommendation:
@@ -1021,7 +1021,7 @@ PDF is often much more brittle.
 
 Acceptance criteria:
 - notebook step can declare multiple outputs
-- render files appear in artifact registry
+- render files appear in artefact registry
 
 XXXI. Phase 28: polishing and hardening
 
@@ -1033,7 +1033,7 @@ Tasks:
 2. Add richer integration tests
 3. Add signal handling for cancellation
 4. Ensure partial failures still preserve logs/notebooks
-5. Add retention/cleanup command later
+5. Add retention/clean-up command later
 6. Add `orchetto doctor` or `orchetto validate` enhancements
 
 Nice-to-have commands:
@@ -1057,7 +1057,7 @@ This is important for agent guidance.
 3. Storage tests
 - `.orchetto/` created
 - run record persisted
-- artifact index persisted
+- artefact index persisted
 
 4. Runtime API tests
 - `ctx` loads from env
@@ -1101,7 +1101,7 @@ Includes:
 Milestone 3: execution core
 Includes:
 - planner
-- artifact registry
+- artefact registry
 - runtime API
 - Python/Bash execution
 - `run`
@@ -1170,7 +1170,7 @@ If you want the agent to start immediately, I’d give it these exact first task
    - `graph --assets`
    - `validate`
    - `runs`
-9. Implement artifact path allocation and artifact record persistence.
+9. Implement artefact path allocation and artefact record persistence.
 10. Implement runtime context serialization and `orchetto.runtime_api` with `ctx`, `load`, `save`, `input_path`, `output_path`.
 
 That sequence gets you to a strong foundation quickly.
@@ -1195,7 +1195,7 @@ I would consider v0.1 done when all of these are true:
 - A user can define a pipeline entirely in Python.
 - A pipeline can include external, Python, Bash, and notebook steps.
 - Running a target creates a run-scoped record in `.orchetto/`.
-- Outputs are versioned by run.
+- Run versions outputs.
 - `run_id` is accessible inside executing code.
 - Notebook cell output streams to console.
 - Executed notebooks are saved.

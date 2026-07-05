@@ -3,7 +3,7 @@
 1. Project summary
 
 Goal:
-Build a local-first, code-defined pipeline framework for notebooks, Python, SQL, and Bash, with versioned artifacts, explicit validation, strong CLI observability, and first-class lineage.
+Build a local-first, code-defined pipeline framework for notebooks, Python, SQL, and Bash, with versioned artefacts, explicit validation, strong CLI observability, and first-class lineage.
 
 Non-goals for initial versions:
 - distributed execution
@@ -22,7 +22,7 @@ Primary users:
 Primary use cases:
 - define pipelines in Python, not YAML
 - execute notebooks in dependency order
-- pass data via named versioned artifacts
+- pass data via named versioned artefacts
 - inspect and diff outputs between runs
 - validate data contracts
 - support notebook, Python, SQL, Bash steps
@@ -42,8 +42,8 @@ Primary use cases:
 
 3. Assets are first-class
 - Steps are execution units.
-- Assets/artifacts are the primary outputs users care about.
-- Graphing and history should center on assets as much as steps.
+- Assets/artefacts are the primary outputs users care about.
+- Graphing and history should centre on assets as much as steps.
 
 4. Explicit contracts over hidden magic
 - Inputs, outputs, external sources, and validations are declared.
@@ -51,7 +51,7 @@ Primary use cases:
 
 5. Version everything by run
 - Outputs are versioned by default.
-- Overwrite-in-place is convenience behavior, not the storage model.
+- Overwrite-in-place is convenience behaviour, not the storage model.
 
 6. UX over orchestration breadth
 - Excellent CLI, logging, notebook execution visibility, and debugging matter more than advanced scheduling.
@@ -129,12 +129,12 @@ A Run records:
 - params/context
 - git/environment metadata
 - logs
-- produced artifact versions
+- produced artefact versions
 - validation results
 - final status
 
-3.6 Artifact version
-An ArtifactVersion is a physical materialization of an Asset for a specific run.
+3.6 Artefact version
+An ArtefactVersion is a physical materialization of an Asset for a specific run.
 
 It includes:
 - `asset_name`
@@ -162,7 +162,7 @@ Top-level modules:
     - AssetDef
     - ExternalAssetDef
     - RunRecord
-    - ArtifactRecord
+    - ArtefactRecord
 
 - `orchetto.graph`
   - DAG construction
@@ -183,7 +183,7 @@ Top-level modules:
   - sql executor
   - bash executor
 
-- `orchetto.artifacts`
+- `orchetto.artefacts`
   - asset registry
   - version storage
   - path resolution
@@ -230,9 +230,9 @@ Suggested layout:
         <step_name>.pdf
       validations/
         <asset_name>.json
-      artifacts/
+      artefacts/
         manifest.json
-  artifacts/
+  artefacts/
     <asset_name>/
       versions/
         <run_id>/
@@ -252,7 +252,7 @@ Suggested layout:
 ```
 
 Notes:
-- `artifacts/` may store payloads directly for local outputs.
+- `artefacts/` may store payloads directly for local outputs.
 - Alternatively, payloads can live in project paths while `.orchetto/indexes` records mappings.
 - Prefer a design that can support both.
 
@@ -312,7 +312,7 @@ Step cache key should include:
 - step definition fingerprint
 - source content hash
 - params hash
-- upstream artifact version hashes
+- upstream artefact version hashes
 - relevant environment fingerprint if configured
 
 Decision outcomes:
@@ -364,8 +364,8 @@ Execution behavior:
 
 Outputs:
 - declared data assets via API calls
-- executed notebook artifact
-- optional HTML/PDF render artifacts
+- executed notebook artefact
+- optional HTML/PDF render artefacts
 
 Avoid:
 - inferring outputs from arbitrary global variables
@@ -401,7 +401,7 @@ Design for extension:
 - validator protocol/interface
 - asset-type-specific validators
 
-10. Artifact/versioning architecture
+10. Artefact/versioning architecture
 
 Logical vs physical model:
 
@@ -482,7 +482,7 @@ CLI requirements:
 - machine-readable JSON modes later
 - stream notebook cell output in real time
 - detached mode support
-- clear run ids and artifact locations
+- clear run ids and artefact locations
 
 13. Detached mode architecture
 
@@ -553,8 +553,8 @@ Must-have:
 - explicit inputs/outputs
 - `.orchetto/` state
 - run id/context
-- versioned artifacts
-- step graph + asset graph generation
+- versioned artefacts
+- step graph and asset graph generation
 - foreground + detached run
 - live logs/cell output
 - basic validation API
