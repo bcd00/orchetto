@@ -39,7 +39,7 @@ The directory layout follows the architecture document::
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ORCHETTO_DIR_NAME = ".orchetto"
@@ -50,7 +50,7 @@ _WORKSPACE_MARKERS: tuple[str, ...] = ("pyproject.toml", ".git", "setup.py", "se
 
 def utc_now_iso() -> str:
     """Return the current UTC time as an ISO-8601 string."""
-    return datetime.now(UTC).isoformat()
+    return datetime.now(timezone.utc).isoformat()
 
 
 def detect_workspace_root(start: Path | None = None) -> Path:

@@ -60,9 +60,9 @@ def test_generate_run_id_is_unique() -> None:
 
 
 def test_generate_run_id_with_explicit_now() -> None:
-    from datetime import UTC, datetime
+    from datetime import datetime, timezone
 
-    now = datetime(2026, 7, 5, 13, 40, 12, tzinfo=UTC)
+    now = datetime(2026, 7, 5, 13, 40, 12, tzinfo=timezone.utc)
     rid = generate_run_id(now=now)
     assert rid.startswith("2026-07-05T13-40-12Z_")
 
@@ -238,7 +238,7 @@ def test_cli_run_with_module(
     (tmp_path / "step_a.py").write_text("print('hello')\n")
     monkeypatch.chdir(tmp_path)
 
-    result = runner.invoke(app, ["run", "step_a", "--module", str(pipeline_file)])
+    result = runner.invoke(app, ["--module", str(pipeline_file), "run", "step_a"])
     assert result.exit_code == 0, result.output
     assert "test_pipeline" in result.output
 
@@ -286,6 +286,6 @@ def test_cli_run_error_on_bad_module(
 ) -> None:
     (tmp_path / "pyproject.toml").write_text("")
     monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["run", "t", "--module", str(tmp_path / "nope.py")])
+    result = runner.invoke(app, ["--module", str(tmp_path / "nope.py"), "run", "t"])
     assert result.exit_code == 1
     assert "Error" in result.output
