@@ -176,6 +176,7 @@ def test_create_run_dir(paths: StoragePaths) -> None:
     assert paths.render_dir(rid).is_dir()
     assert paths.validations_dir(rid).is_dir()
     assert paths.run_artefacts_dir(rid).is_dir()
+    assert paths.context_dir(rid).is_dir()
 
 
 def test_create_run_dir_already_exists(paths: StoragePaths) -> None:
@@ -473,3 +474,126 @@ def test_update_assets_index_replaces_same_run(paths: StoragePaths) -> None:
     index = load_assets_index(paths)
     assert len(index["assets"]["a"]["versions"]) == 1
     assert index["assets"]["a"]["versions"][0]["path"] == "/p2"
+
+
+# ---------------------------------------------------------------------------
+# Concurrent index updates (file-lock regression)
+# ---------------------------------------------------------------------------
+
+
+def test_update_runs_index_concurrent_no_lost_updates(paths: StoragePaths) -> None:
+    """N threads each insert a distinct run; all must be present afterwards.
+
+    Without the file lock, the read-modify-write race would silently lose
+    some entries because each thread reads a stale snapshot and overwrites
+    the others' changes.
+    """
+    import threading
+
+    n = 20
+    records = [
+        RunRecord(
+            run_id=f"run_{i:03d}",
+            pipeline_name="p",
+            status="success",
+            mode="build",
+            targets=[],
+            created_at=f"2026-07-05T13:40:{i:02d}Z",
+        )
+        for i in range(n)
+    ]
+
+    def _writer(rec: RunRecord) -> None:
+        update_runs_index(paths, rec)
+
+    threads = [threading.Thread(target=_writer, args=(r,)) for r in records]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    index = load_runs_index(paths)
+    assert len(index["runs"]) == n
+    for r in records:
+        assert r.run_id in index["runs"]
+
+
+def test_update_assets_index_concurrent_no_lost_versions(paths: StoragePaths) -> None:
+    """N threads each register a version of the same asset; all versions present."""
+    import threading
+
+    n = 20
+    records = [
+        ArtefactRecord(
+            asset_name="shared.asset",
+            run_id=f"run_{i:03d}",
+            producer_step="produce",
+            path=f"/p/run_{i:03d}",
+            created_at=f"2026-07-05T13:40:{i:02d}Z",
+        )
+        for i in range(n)
+    ]
+
+    def _writer(rec: ArtefactRecord) -> None:
+        update_assets_index(paths, rec)
+
+    threads = [threading.Thread(target=_writer, args=(r,)) for r in records]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    index = load_assets_index(paths)
+    entry = index["assets"]["shared.asset"]
+    assert len(entry["versions"]) == n
+    version_ids = {v["run_id"] for v in entry["versions"]}
+    assert version_ids == {f"run_{i:03d}" for i in range(n)}
+
+
+def test_index_lock_reentrant_same_thread(paths: StoragePaths) -> None:
+    """Acquiring index_lock twice on the same thread must not deadlock.
+
+    This verifies the FileLock instance cache: both acquisitions get the
+    same instance, so the second just increments the reentrancy counter.
+    """
+    from orchetto.storage.locking import index_lock
+
+    index_file = paths.assets_index_file
+    with index_lock(index_file):
+        with index_lock(index_file):
+            pass  # if this deadlocks, the test hangs and times out
+
+
+def test_index_lock_caches_filelock_instance(paths: StoragePaths) -> None:
+    """index_lock should reuse the same FileLock instance for the same path."""
+    from orchetto.storage.locking import _get_lock
+
+    lock1 = _get_lock(str(paths.assets_index_file) + ".lock")
+    lock2 = _get_lock(str(paths.assets_index_file) + ".lock")
+    assert lock1 is lock2
+
+
+def test_register_artefact_reentrant_with_update_assets_index(paths: StoragePaths) -> None:
+    """register_artefact holds the lock and calls update_assets_index internally.
+
+    This is an explicit regression test for the reentrant lock: if the lock
+    were not reentrant, this test would deadlock.
+    """
+    from orchetto.model.artefact import ArtefactRecord
+    from orchetto.storage import register_artefact
+
+    record = ArtefactRecord(
+        asset_name="test.asset",
+        run_id="run_001",
+        producer_step="produce",
+        path="/fake/path",
+        created_at="2026-07-05T13:00:00.000000+00:00",
+    )
+    # Should complete without deadlocking
+    register_artefact(paths, record)
+
+    from orchetto.storage import load_assets_index
+
+    index = load_assets_index(paths)
+    assert "test.asset" in index["assets"]
+    assert len(index["assets"]["test.asset"]["versions"]) == 1

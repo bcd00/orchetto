@@ -72,8 +72,13 @@ def normalize_asset_name(name: str) -> str:
 
 
 def utc_now_iso() -> str:
-    """Return the current UTC time as an ISO-8601 string."""
-    return datetime.now(timezone.utc).isoformat()
+    """Return the current UTC time as an ISO-8601 string.
+
+    Microseconds are always included (even when zero) so that timestamps
+    have a fixed-width format and sort correctly under lexicographic
+    comparison.
+    """
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def detect_workspace_root(start: Path | None = None) -> Path:
@@ -181,6 +186,9 @@ class StoragePaths:
 
     def run_artefacts_dir(self, run_id: str) -> Path:
         return self.run_dir(run_id) / "artefacts"
+
+    def context_dir(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / "context"
 
     # ------------------------------------------------------------------
     # Artefact paths

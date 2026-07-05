@@ -18,6 +18,7 @@ Public API:
   record persistence.
 * :func:`update_runs_index` / :func:`update_assets_index` – index updates.
 * :func:`load_runs_index` / :func:`load_assets_index` – index reads.
+* :func:`index_lock` – cross-platform file lock for index updates.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from orchetto.storage.indexes import (
     update_assets_index,
     update_runs_index,
 )
+from orchetto.storage.locking import index_lock
 from orchetto.storage.paths import (
     StoragePaths,
     detect_workspace_root,
@@ -60,6 +62,7 @@ __all__ = [
     "create_run_dir",
     "detect_workspace_root",
     "get_latest_artefact",
+    "index_lock",
     "list_artefact_versions",
     "load_artefact_record",
     "load_assets_index",

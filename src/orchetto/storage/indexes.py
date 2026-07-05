@@ -7,6 +7,10 @@ Two index files are maintained under ``.orchetto/indexes/``:
 
 Both indexes use a read-modify-write pattern with atomic writes.  The
 format is versioned to allow future schema evolution.
+
+Concurrency: the read-modify-write transaction is serialised with an
+exclusive file lock (see :func:`~orchetto.storage.locking.index_lock`)
+so that concurrent processes cannot lose each other's updates.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from typing import Any
 
 from orchetto.model.artefact import ArtefactRecord
 from orchetto.model.run import RunRecord
+from orchetto.storage.locking import index_lock
 from orchetto.storage.paths import StoragePaths
 from orchetto.storage.runs import read_json, write_json_atomic
 
@@ -62,17 +67,18 @@ def update_runs_index(paths: StoragePaths, record: RunRecord) -> Path:
     Returns:
         The path to the written ``runs.json`` file.
     """
-    index = load_runs_index(paths)
-    index.setdefault("runs", {})[record.run_id] = {
-        "run_id": record.run_id,
-        "pipeline_name": record.pipeline_name,
-        "status": record.status,
-        "mode": record.mode,
-        "targets": list(record.targets),
-        "created_at": record.created_at,
-    }
     path = paths.runs_index_file
-    write_json_atomic(path, index)
+    with index_lock(path):
+        index = load_runs_index(paths)
+        index.setdefault("runs", {})[record.run_id] = {
+            "run_id": record.run_id,
+            "pipeline_name": record.pipeline_name,
+            "status": record.status,
+            "mode": record.mode,
+            "targets": list(record.targets),
+            "created_at": record.created_at,
+        }
+        write_json_atomic(path, index)
     return path
 
 
@@ -114,49 +120,50 @@ def update_assets_index(paths: StoragePaths, record: ArtefactRecord) -> Path:
     Returns:
         The path to the written ``assets.json`` file.
     """
-    index = load_assets_index(paths)
-    assets: dict[str, Any] = index.setdefault("assets", {})
-
-    entry = assets.setdefault(
-        record.asset_name,
-        {
-            "producer_step": record.producer_step,
-            "latest_run_id": None,
-            "latest_created_at": None,
-            "versions": [],
-        },
-    )
-    entry["producer_step"] = record.producer_step
-
-    version_entry: dict[str, Any] = {
-        "run_id": record.run_id,
-        "path": record.path,
-        "format": record.format,
-        "hash": record.hash,
-        "size_bytes": record.size_bytes,
-        "created_at": record.created_at,
-    }
-
-    versions: list[dict[str, Any]] = entry["versions"]
-    for i, v in enumerate(versions):
-        if v.get("run_id") == record.run_id:
-            versions[i] = version_entry
-            break
-    else:
-        versions.append(version_entry)
-
-    # Recompute the latest pointer from all versions so it always
-    # reflects the newest created_at, not registration order.
-    if versions:
-        latest_version = max(
-            versions, key=lambda v: (v.get("created_at") or "", v.get("run_id") or "")
-        )
-        entry["latest_run_id"] = latest_version.get("run_id")
-        entry["latest_created_at"] = latest_version.get("created_at")
-    else:
-        entry["latest_run_id"] = None
-        entry["latest_created_at"] = None
-
     path = paths.assets_index_file
-    write_json_atomic(path, index)
+    with index_lock(path):
+        index = load_assets_index(paths)
+        assets: dict[str, Any] = index.setdefault("assets", {})
+
+        entry = assets.setdefault(
+            record.asset_name,
+            {
+                "producer_step": record.producer_step,
+                "latest_run_id": None,
+                "latest_created_at": None,
+                "versions": [],
+            },
+        )
+        entry["producer_step"] = record.producer_step
+
+        version_entry: dict[str, Any] = {
+            "run_id": record.run_id,
+            "path": record.path,
+            "format": record.format,
+            "hash": record.hash,
+            "size_bytes": record.size_bytes,
+            "created_at": record.created_at,
+        }
+
+        versions: list[dict[str, Any]] = entry["versions"]
+        for i, v in enumerate(versions):
+            if v.get("run_id") == record.run_id:
+                versions[i] = version_entry
+                break
+        else:
+            versions.append(version_entry)
+
+        # Recompute the latest pointer from all versions so it always
+        # reflects the newest created_at, not registration order.
+        if versions:
+            latest_version = max(
+                versions, key=lambda v: (v.get("created_at") or "", v.get("run_id") or "")
+            )
+            entry["latest_run_id"] = latest_version.get("run_id")
+            entry["latest_created_at"] = latest_version.get("created_at")
+        else:
+            entry["latest_run_id"] = None
+            entry["latest_created_at"] = None
+
+        write_json_atomic(path, index)
     return path

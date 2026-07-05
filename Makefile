@@ -1,4 +1,4 @@
-.PHONY: format lint test check
+.PHONY: format lint test coverage coverage-html coverage-report check
 
 format:
 	uv run ruff format .
@@ -10,4 +10,13 @@ lint:
 test:
 	uv run pytest
 
-check: lint test
+coverage:
+	uv run pytest --cov=orchetto --cov-report=term-missing --cov-report=xml
+
+coverage-html:
+	uv run pytest --cov=orchetto --cov-report=html
+
+coverage-report:
+	uv run coverage report -m
+
+check: lint coverage

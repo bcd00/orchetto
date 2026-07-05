@@ -18,10 +18,18 @@ Public API:
 from __future__ import annotations
 
 from orchetto.runtime.context import (
+    ORCHETTO_CONTEXT_PATH_ENV,
     RunContext,
+    StepContext,
     create_run,
     detect_git_commit,
     generate_run_id,
+    load_step_context_from_env,
+    load_step_context_from_file,
+    step_context_file,
+    step_context_from_dict,
+    step_context_to_dict,
+    write_step_context,
 )
 from orchetto.runtime.planner import (
     ExecutionPlan,
@@ -33,12 +41,20 @@ from orchetto.runtime.planner import (
 
 __all__ = [
     "ExecutionPlan",
+    "ORCHETTO_CONTEXT_PATH_ENV",
     "PlannedStep",
     "RunContext",
+    "StepContext",
     "create_run",
     "detect_git_commit",
     "generate_run_id",
+    "load_step_context_from_env",
+    "load_step_context_from_file",
     "plan_execution",
     "plan_from_dict",
     "plan_to_json",
+    "step_context_file",
+    "step_context_from_dict",
+    "step_context_to_dict",
+    "write_step_context",
 ]

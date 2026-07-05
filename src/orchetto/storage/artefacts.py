@@ -23,6 +23,7 @@ from typing import Any
 from orchetto.errors import StorageError
 from orchetto.model.artefact import ArtefactRecord
 from orchetto.storage.indexes import load_assets_index, update_assets_index
+from orchetto.storage.locking import index_lock
 from orchetto.storage.paths import StoragePaths, _ensure_dirs, normalize_asset_name
 from orchetto.storage.runs import read_json, write_json_atomic
 
@@ -165,10 +166,11 @@ def register_artefact(paths: StoragePaths, record: ArtefactRecord) -> Path:
         StorageError: If the asset name collides with an existing asset
             after normalization.
     """
-    _check_name_collision(paths, record.asset_name)
-    create_artefact_version_dir(paths, record.asset_name, record.run_id)
-    metadata_path = save_artefact_record(paths, record)
-    update_assets_index(paths, record)
+    with index_lock(paths.assets_index_file):
+        _check_name_collision(paths, record.asset_name)
+        create_artefact_version_dir(paths, record.asset_name, record.run_id)
+        metadata_path = save_artefact_record(paths, record)
+        update_assets_index(paths, record)
     return metadata_path
 
 

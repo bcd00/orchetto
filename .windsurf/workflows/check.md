@@ -13,7 +13,14 @@ activation is needed.
 - `make format` — format the code with `ruff format .`
 - `make lint` — run `ruff check .` then `ty check .`
 - `make test` — run `pytest`
-- `make check` — run `lint` then `test` (use this as the default pre-finish gate)
+- `make coverage` — run `pytest` with coverage, printing a term-missing
+  summary and writing `coverage.xml`
+- `make coverage-html` — run `pytest` with coverage and emit an HTML report
+  under `htmlcov/`
+- `make coverage-report` — re-print the coverage summary from the last run
+  via `coverage report -m`
+- `make check` — run `lint` then `coverage` (use this as the default
+  pre-finish gate)
 
 ## When to run
 

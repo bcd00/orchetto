@@ -5,6 +5,7 @@ description = "A local-first, notebook-native pipeline runner."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "filelock==3.29.5",
     "typer==0.26.8",
 ]
 
@@ -19,8 +20,12 @@ orchetto = "orchetto.cli:main"
 [project.optional-dependencies]
 dev = [
     "pytest==9.1.1",
+    "pytest-cov==7.1.0",
     "ruff==0.15.19",
     "ty==0.0.53",
+]
+data = [
+    "pandas>=2.0",
 ]
 
 [build-system]
@@ -42,6 +47,25 @@ include = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.coverage.run]
+source = ["orchetto"]
+source_pkgs = ["orchetto"]
+branch = true
+omit = [
+    "*/__init__.py",
+    "*/__main__.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]
 
 [tool.ruff]
 line-length = 100

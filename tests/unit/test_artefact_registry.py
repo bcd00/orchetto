@@ -293,12 +293,8 @@ def test_inspect_asset_latest_matches_last_table_row(
     paths = setup_storage(tmp_path)
 
     # Register out of order to ensure latest is derived from created_at.
-    register_artefact(
-        paths, _make_record("a", "r2", created_at="2026-07-05T14:00:00Z")
-    )
-    register_artefact(
-        paths, _make_record("a", "r1", created_at="2026-07-05T13:00:00Z")
-    )
+    register_artefact(paths, _make_record("a", "r2", created_at="2026-07-05T14:00:00Z"))
+    register_artefact(paths, _make_record("a", "r1", created_at="2026-07-05T13:00:00Z"))
 
     result = runner.invoke(app, ["inspect", "asset", "a"])
     assert result.exit_code == 0, result.output
@@ -307,9 +303,7 @@ def test_inspect_asset_latest_matches_last_table_row(
     # The version table should list r1 first, r2 last.
     # Table rows have run_id in the first column (left-aligned, 32 chars).
     lines = result.output.strip().split("\n")
-    table_lines = [
-        ln for ln in lines if ln.startswith("r1") or ln.startswith("r2")
-    ]
+    table_lines = [ln for ln in lines if ln.startswith("r1") or ln.startswith("r2")]
     assert len(table_lines) == 2
     assert table_lines[0].startswith("r1")
     assert table_lines[1].startswith("r2")

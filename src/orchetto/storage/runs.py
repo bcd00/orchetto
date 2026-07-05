@@ -62,6 +62,7 @@ def create_run_dir(paths: StoragePaths, run_id: str) -> Path:
         paths.render_dir(run_id),
         paths.validations_dir(run_id),
         paths.run_artefacts_dir(run_id),
+        paths.context_dir(run_id),
     )
     return run_dir
 
