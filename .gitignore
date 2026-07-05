@@ -1,3 +1,6 @@
+# orchetto local state
+.pipeline/
+
 ### VisualStudioCode template
 .vscode/*
 !.vscode/settings.json
