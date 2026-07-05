@@ -84,9 +84,7 @@ def test_artifact_record_full() -> None:
 
 
 def test_artifact_record_is_mutable() -> None:
-    a = ArtefactRecord(
-        asset_name="x", run_id="r1", producer_step="s", path="/p"
-    )
+    a = ArtefactRecord(asset_name="x", run_id="r1", producer_step="s", path="/p")
     a.hash = "sha256:new"
     a.size_bytes = 42
     assert a.hash == "sha256:new"

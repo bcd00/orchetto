@@ -39,13 +39,14 @@ python -m orchetto.cli --help
 
 ## Development commands
 
-```bash
-# run tests
-pytest
+A `Makefile` wraps the standard `uv run` invocations. Use these targets so
+commands stay consistent across contributors and agent runs:
 
-# lint and format
-ruff check .
-ruff format .
+```bash
+make format   # ruff format .
+make lint     # ruff check . && ty check .
+make test     # pytest
+make check    # lint + test (default pre-finish gate)
 ```
 
 ## Layout

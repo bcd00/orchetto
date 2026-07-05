@@ -208,9 +208,7 @@ def validate_step_def(step: StepDef) -> None:
 
     if step.kind == STEP_NOTEBOOK:
         if not step.source:
-            raise DefinitionError(
-                f"Step {step.name!r} of kind 'notebook' requires 'source'."
-            )
+            raise DefinitionError(f"Step {step.name!r} of kind 'notebook' requires 'source'.")
 
     elif step.kind == STEP_PYTHON:
         if bool(step.source) == bool(step.callable):
@@ -230,13 +228,9 @@ def validate_step_def(step: StepDef) -> None:
 
     elif step.kind == STEP_SQL:
         if not step.source:
-            raise DefinitionError(
-                f"Step {step.name!r} of kind 'sql' requires 'source'."
-            )
+            raise DefinitionError(f"Step {step.name!r} of kind 'sql' requires 'source'.")
         if not step.connection:
-            raise DefinitionError(
-                f"Step {step.name!r} of kind 'sql' requires 'connection'."
-            )
+            raise DefinitionError(f"Step {step.name!r} of kind 'sql' requires 'connection'.")
 
 
 def validate_pipeline_def(pipeline: PipelineDef) -> None:
