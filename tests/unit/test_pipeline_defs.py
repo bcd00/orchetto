@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
-
 from typing import Any, cast
+
+import pytest
 
 from orchetto.errors import DefinitionError, GraphError
 from orchetto.model.defs import (
@@ -36,7 +36,7 @@ def test_pipeline_def_normalises_steps_to_tuple() -> None:
 def test_pipeline_def_is_frozen() -> None:
     p = PipelineDef(name="p", steps=(_nb("a"),))
     try:
-        setattr(p, "name", "q")
+        setattr(p, "name", "q")  # noqa: B010
     except Exception:
         pass
     else:

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
-
 from typing import Any, cast
+
+import pytest
 
 from orchetto.errors import DefinitionError
 from orchetto.model.defs import (
@@ -69,7 +69,7 @@ def test_step_def_normalises_validators_to_tuple() -> None:
 def test_step_def_is_frozen() -> None:
     s = StepDef(name="x", kind=STEP_PYTHON, source="x.py")
     try:
-        setattr(s, "name", "y")
+        setattr(s, "name", "y")  # noqa: B010
     except Exception:
         pass
     else:

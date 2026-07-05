@@ -40,7 +40,7 @@ def test_asset_def_full() -> None:
 def test_asset_def_is_frozen() -> None:
     a = AssetDef(name="x")
     try:
-        setattr(a, "name", "y")
+        setattr(a, "name", "y")  # noqa: B010
     except Exception:
         pass
     else:
@@ -77,7 +77,7 @@ def test_external_asset_def_with_validators() -> None:
 def test_external_asset_def_is_frozen() -> None:
     e = ExternalAssetDef(name="x", uri="x")
     try:
-        setattr(e, "uri", "y")
+        setattr(e, "uri", "y")  # noqa: B010
     except Exception:
         pass
     else:

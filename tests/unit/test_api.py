@@ -383,7 +383,7 @@ def test_inputs_as_external_asset() -> None:
 
 def test_inputs_invalid_type_raises() -> None:
     with pytest.raises(TypeError, match="got int"):
-        python_step("py", source="run.py", inputs=123)  # type: ignore[arg-type]
+        python_step("py", source="run.py", inputs=123)  # type: ignore[arg-type, ty:invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

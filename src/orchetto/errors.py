@@ -30,3 +30,7 @@ class ValidationError(PipelineError):
 
 class StorageError(PipelineError):
     """Raised when reading or writing ``.orchetto/`` state fails."""
+
+
+class LoaderError(PipelineError):
+    """Raised when loading a pipeline definition from a module fails."""

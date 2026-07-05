@@ -69,7 +69,7 @@ def test_validation_result_invalid_status_rejected() -> None:
 def test_validation_result_is_frozen() -> None:
     r = ValidationResult(status=PASS, validator_name="x", summary="ok")
     try:
-        setattr(r, "status", "fail")
+        setattr(r, "status", "fail")  # noqa: B010
     except Exception:
         pass
     else:

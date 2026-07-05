@@ -31,6 +31,7 @@ pipeline = Pipeline(
 
 from __future__ import annotations
 
+import builtins
 from dataclasses import dataclass
 from typing import Any
 
@@ -93,15 +94,15 @@ class _ParamFactory:
         return ParamDef(type="string", default=default, description=description)
 
     @staticmethod
-    def int(default: int | None = None, description: str = "") -> ParamDef:
+    def int(default: builtins.int | None = None, description: str = "") -> ParamDef:
         return ParamDef(type="int", default=default, description=description)
 
     @staticmethod
-    def float(default: float | None = None, description: str = "") -> ParamDef:
+    def float(default: builtins.float | None = None, description: str = "") -> ParamDef:
         return ParamDef(type="float", default=default, description=description)
 
     @staticmethod
-    def bool(default: bool | None = None, description: str = "") -> ParamDef:
+    def bool(default: builtins.bool | None = None, description: str = "") -> ParamDef:
         return ParamDef(type="bool", default=default, description=description)
 
 
@@ -390,7 +391,7 @@ def Pipeline(
     """
     return PipelineDef(
         name=name,
-        steps=steps or (),
-        external_assets=external_assets or (),
+        steps=tuple(steps) if steps else (),
+        external_assets=tuple(external_assets) if external_assets else (),
         settings=settings or {},
     )
