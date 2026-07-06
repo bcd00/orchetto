@@ -262,6 +262,16 @@ def inspect_run(
         for art in record.produced_artifacts:
             typer.echo(f"    {art}")
 
+    # Show validation results if any exist.
+    from orchetto.validation.core import load_validation_results, summarize_validations
+
+    validations = load_validation_results(paths, run_id)
+    if validations:
+        typer.echo("  validations:")
+        summary = summarize_validations(validations)
+        for line in summary.splitlines():
+            typer.echo(f"    {line}")
+
 
 @inspect_app.command("asset")
 def inspect_asset(

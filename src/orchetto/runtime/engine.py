@@ -24,19 +24,25 @@ from pathlib import Path
 
 from orchetto.errors import ExecutionError, StorageError
 from orchetto.executors.base import ExecutorResult, StepExecutor
-from orchetto.model.defs import PipelineDef, StepDef
+from orchetto.model.defs import ExternalAssetDef, PipelineDef, StepDef
 from orchetto.model.run import (
     RUN_FAILED,
     RUN_RUNNING,
     RUN_SUCCESS,
     RunRecord,
 )
+from orchetto.model.validation import FAIL, PASS, WARN
 from orchetto.runtime.context import StepContext, write_step_context
 from orchetto.runtime.planner import STATUS_PENDING, ExecutionPlan
 from orchetto.storage.artefacts import create_artefact_version_dir, get_latest_artefact
 from orchetto.storage.events import append_event
 from orchetto.storage.paths import StoragePaths, normalize_asset_name, utc_now_iso
 from orchetto.storage.runs import save_run_record
+from orchetto.validation.core import (
+    ValidationBatch,
+    persist_validation_results,
+    run_validators,
+)
 
 __all__ = ["execute_plan", "get_executor"]
 
@@ -149,6 +155,7 @@ def execute_plan(
     # Build step lookup.
     step_map: dict[str, StepDef] = {s.name: s for s in pipeline_def.steps}
     external_map: dict[str, str] = {a.name: a.uri for a in pipeline_def.external_assets}
+    external_defs: dict[str, ExternalAssetDef] = {a.name: a for a in pipeline_def.external_assets}
 
     # Execute each planned step.
     for planned_step in plan.steps:
@@ -187,6 +194,7 @@ def execute_plan(
             run_id=run_id,
             paths=paths,
             external_map=external_map,
+            external_defs=external_defs,
             stream_to_console=stream_to_console,
         )
 
@@ -219,12 +227,20 @@ def _execute_single_step(
     run_id: str,
     paths: StoragePaths,
     external_map: dict[str, str],
+    external_defs: dict[str, ExternalAssetDef],
     *,
     stream_to_console: bool = True,
 ) -> bool:
     """Execute a single step.
 
     Returns ``True`` on success, ``False`` on failure.
+
+    Validation is performed at two points:
+
+    1. **Before execution** – external asset inputs with validators are
+       checked.  If any validator fails, the step is not executed.
+    2. **After execution** – step outputs with validators are checked.
+       If any validator fails, the step is marked as failed.
     """
     # Emit step_started event.
     append_event(
@@ -242,6 +258,44 @@ def _execute_single_step(
     for _port_name, asset_name in step.inputs.items():
         input_path = _resolve_input_path(paths, asset_name, external_map)
         inputs[asset_name] = input_path
+
+    # Validate external asset inputs before execution.
+    # Deduplicate by asset name so that an asset referenced via multiple
+    # input ports is only validated once per step.
+    # MVP note: the same external asset is re-validated per consuming step.
+    # A cache keyed by (asset_name, run_id) could avoid redundant work but
+    # is deferred for simplicity.
+    seen_assets: set[str] = set()
+    for _port_name, asset_name in step.inputs.items():
+        if asset_name in seen_assets:
+            continue
+        seen_assets.add(asset_name)
+        ext_def = external_defs.get(asset_name)
+        if ext_def is not None and ext_def.validators:
+            # Source includes the consuming step name to avoid file
+            # collisions when multiple steps consume the same external asset.
+            batch = run_validators(
+                ext_def.validators,
+                inputs[asset_name],
+                asset_name,
+                source=f"external:{step.name}",
+            )
+            persist_validation_results(paths, run_id, batch)
+            _emit_validation_events(paths, run_id, step.name, batch)
+            if batch.failed:
+                append_event(
+                    paths,
+                    run_id,
+                    {
+                        "type": "step_failed",
+                        "step": step.name,
+                        "error": (
+                            f"External asset validation failed for {asset_name!r}: "
+                            + "; ".join(r.summary for r in batch.results if r.status == FAIL)
+                        ),
+                    },
+                )
+                return False
 
     # Allocate outputs (keyed by asset name for the runtime API).
     outputs: dict[str, str] = {}
@@ -313,6 +367,44 @@ def _execute_single_step(
                 "returncode": result.returncode,
             },
         )
+
+        # Validate step outputs after successful execution.
+        # MVP note: the artefact has already been registered on disk by the
+        # subprocess (via save() -> register_artefact).  If output validation
+        # fails here, the step is marked as failed and _update_produced_artifacts
+        # is not called, so the run record excludes it.  However,
+        # get_latest_artefact could still return it for future runs.  This is
+        # acceptable under the current MVP "stop on first failure" behaviour
+        # but should be revisited if the engine is extended to continue past
+        # failures.
+        for port_name, asset_name in step.outputs.items():
+            validators = step.validators.get(port_name)
+            if not validators:
+                continue
+            output_dir = outputs[asset_name]
+            batch = run_validators(
+                validators,
+                output_dir,
+                asset_name,
+                source=step.name,
+            )
+            persist_validation_results(paths, run_id, batch)
+            _emit_validation_events(paths, run_id, step.name, batch)
+            if batch.failed:
+                append_event(
+                    paths,
+                    run_id,
+                    {
+                        "type": "step_failed",
+                        "step": step.name,
+                        "error": (
+                            f"Output validation failed for {asset_name!r}: "
+                            + "; ".join(r.summary for r in batch.results if r.status == FAIL)
+                        ),
+                    },
+                )
+                return False
+
         return True
 
     append_event(
@@ -326,6 +418,38 @@ def _execute_single_step(
         },
     )
     return False
+
+
+# ---------------------------------------------------------------------------
+# Internal: validation event emission
+# ---------------------------------------------------------------------------
+
+
+def _emit_validation_events(
+    paths: StoragePaths,
+    run_id: str,
+    step_name: str,
+    batch: ValidationBatch,
+) -> None:
+    """Emit ``validation_passed`` / ``validation_failed`` events for a batch."""
+    for result in batch.results:
+        event_type = {
+            PASS: "validation_passed",
+            FAIL: "validation_failed",
+            WARN: "validation_warned",
+        }.get(result.status, "validation_warned")
+        append_event(
+            paths,
+            run_id,
+            {
+                "type": event_type,
+                "step": step_name,
+                "target": batch.target_name,
+                "validator": result.validator_name,
+                "status": result.status,
+                "summary": result.summary,
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
