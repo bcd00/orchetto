@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from pathlib import Path
+from typing import Any
 
 from orchetto.errors import ExecutionError, StorageError
 from orchetto.executors.base import ExecutorResult, StepExecutor
@@ -198,6 +199,7 @@ def execute_plan(
             external_map=external_map,
             external_defs=external_defs,
             stream_to_console=stream_to_console,
+            params=record.params,
         )
 
         if not success:
@@ -232,6 +234,7 @@ def _execute_single_step(
     external_defs: dict[str, ExternalAssetDef],
     *,
     stream_to_console: bool = True,
+    params: dict[str, Any] | None = None,
 ) -> bool:
     """Execute a single step.
 
@@ -335,7 +338,7 @@ def _execute_single_step(
     ctx = StepContext(
         run_id=run_id,
         step_name=step.name,
-        params={},
+        params=dict(params) if params else {},
         inputs=inputs,
         outputs=outputs,
         orchetto_dir=str(paths.pipeline_root),

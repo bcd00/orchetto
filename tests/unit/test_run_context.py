@@ -208,12 +208,20 @@ def runner() -> CliRunner:
 def test_cli_run_creates_record(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The run command persists a run record to disk."""
     (tmp_path / "pyproject.toml").write_text("")
+    pipeline_file = tmp_path / "pipeline_def.py"
+    pipeline_file.write_text(
+        "from orchetto import Pipeline, bash\n"
+        "pipeline = Pipeline('test_pipeline', steps=[\n"
+        "    bash('my_target', command='echo hello'),\n"
+        "])\n"
+    )
     monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["run", "my_target"])
+    result = runner.invoke(app, ["--module", str(pipeline_file), "run", "my_target"])
     assert result.exit_code == 0, result.output
-    assert "Created run" in result.output
-    assert "my_target" in result.output
+    assert "Run:" in result.output
+    assert "test_pipeline" in result.output
 
     # Verify the run was persisted to disk.
     index_path = tmp_path / ".orchetto" / "indexes" / "runs.json"
@@ -247,9 +255,19 @@ def test_cli_run_exclusively(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "pyproject.toml").write_text("")
+    pipeline_file = tmp_path / "pipeline_def.py"
+    pipeline_file.write_text(
+        "from orchetto import Pipeline, bash\n"
+        "pipeline = Pipeline('test_pipeline', steps=[\n"
+        "    bash('target_x', command='echo hello'),\n"
+        "])\n"
+    )
     monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["run", "target_x", "--exclusively"])
+    result = runner.invoke(
+        app, ["--module", str(pipeline_file), "run", "target_x", "--exclusively"]
+    )
     assert result.exit_code == 0, result.output
+    assert "mode:" in result.output
     assert "exclusive" in result.output
 
 
@@ -261,9 +279,12 @@ def test_cli_runs_lists_recorded(
     (tmp_path / "pyproject.toml").write_text("")
     monkeypatch.chdir(tmp_path)
 
-    # Create a run first.
-    create_result = runner.invoke(app, ["run", "t1"])
-    assert create_result.exit_code == 0, create_result.output
+    # Create a run record directly via the runtime API.
+    from orchetto.runtime import create_run
+    from orchetto.storage import setup_storage
+
+    paths = setup_storage()
+    create_run(paths, "test_pipeline", targets=["t1"])
 
     result = runner.invoke(app, ["runs"])
     assert result.exit_code == 0, result.output

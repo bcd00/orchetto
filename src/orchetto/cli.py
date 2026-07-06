@@ -8,7 +8,16 @@ Phase 7 implements the non-execution commands:
 * ``orchetto runs``
 * ``orchetto inspect run <run_id>``
 
+Phase 18 implements the execution command:
+
+* ``orchetto --module path run <target>``
+* ``orchetto run <target> --exclusively``
+* ``orchetto run <target> --detach``
+* ``orchetto run <target> --param key=value``
+* ``orchetto run <target> --module path``
+
 The ``--module`` option is global and must be supplied before the subcommand.
+It can also be passed per-command to ``run``.
 """
 
 from __future__ import annotations
@@ -23,6 +32,8 @@ from orchetto import __version__
 if TYPE_CHECKING:
     from orchetto.graph.builder import AssetGraph, StepGraph
     from orchetto.model.defs import PipelineDef
+    from orchetto.model.run import RunRecord
+    from orchetto.storage.paths import StoragePaths
 
 app = typer.Typer(
     name="orchetto",
@@ -82,6 +93,24 @@ def _load_pipeline(module: Path) -> PipelineDef:
         raise typer.Exit(code=1) from exc
 
 
+def _parse_params(param_list: list[str] | None) -> dict[str, str]:
+    """Parse a list of ``key=value`` strings into a dict."""
+    if not param_list:
+        return {}
+    result: dict[str, str] = {}
+    for item in param_list:
+        if "=" not in item:
+            typer.secho(
+                f"Error: invalid --param value {item!r}, expected key=value.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        key, value = item.split("=", 1)
+        result[key.strip()] = value
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
@@ -101,41 +130,90 @@ def run(
         bool,
         typer.Option("--exclusively", help="Run only the target step(s) without upstream closure."),
     ] = False,
+    detach: Annotated[
+        bool,
+        typer.Option("--detach", help="Run in background (detached mode)."),
+    ] = False,
+    module: Annotated[
+        Path | None,
+        typer.Option("--module", "-m", help="Path to the pipeline definition file."),
+    ] = None,
+    params: Annotated[
+        list[str] | None,
+        typer.Option("--param", "-p", help="Parameter override as key=value."),
+    ] = None,
 ) -> None:
-    """Create a run record for a target (execution comes in later phases).
+    """Execute a pipeline target.
 
-    At minimum this creates a run record before executing steps, satisfying
-    the Phase 6 acceptance criterion.
+    Loads the pipeline, builds an execution plan, creates a run record,
+    executes the plan, and prints a summary.
     """
     from orchetto.errors import PipelineError
-    from orchetto.loader import load_pipeline_from_module
-    from orchetto.runtime import create_run
+    from orchetto.graph import build_graphs
+    from orchetto.model.defs import validate_pipeline_def
+    from orchetto.model.run import MODE_BUILD, MODE_EXCLUSIVE
+    from orchetto.runtime import create_run, execute_plan, generate_run_id, plan_execution
     from orchetto.storage import setup_storage
 
-    module = ctx.obj
+    # Use per-command --module if provided, otherwise fall back to global.
+    mod = module if module is not None else ctx.obj
+    if mod is None:
+        typer.secho(
+            "Error: --module is required for this command.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    if detach:
+        typer.secho(
+            "Warning: --detach is not yet implemented; running in foreground.",
+            fg=typer.colors.YELLOW,
+        )
+
     try:
-        pipeline_name = "<unnamed>"
-        if module is not None:
-            pipeline = load_pipeline_from_module(str(module))
-            pipeline_name = pipeline.name
+        pipeline = _load_pipeline(mod)
+        validate_pipeline_def(pipeline)
+        step_graph, _ = build_graphs(pipeline)
 
         paths = setup_storage()
-        mode = "exclusive" if exclusively else "build"
+        mode = MODE_EXCLUSIVE if exclusively else MODE_BUILD
         targets = [target] if target else []
-        run_ctx = create_run(
-            paths,
-            pipeline_name,
+        parsed_params = _parse_params(params)
+
+        # Build the plan before persisting a run record so that planning
+        # failures (e.g. unknown target) don't leave a stale "pending"
+        # record on disk.
+        run_id = generate_run_id()
+        plan = plan_execution(
+            step_graph,
+            run_id=run_id,
             mode=mode,
             targets=targets,
         )
-        typer.echo(f"Created run {run_ctx.record.run_id}")
-        typer.echo(f"  pipeline: {run_ctx.record.pipeline_name}")
-        typer.echo(f"  mode:     {run_ctx.record.mode}")
-        targets_str = ", ".join(run_ctx.record.targets) if run_ctx.record.targets else "(all)"
-        typer.echo(f"  targets:  {targets_str}")
-        typer.echo(f"  status:   {run_ctx.record.status}")
-        if run_ctx.record.git_commit:
-            typer.echo(f"  git:      {run_ctx.record.git_commit}")
+
+        create_run(
+            paths,
+            pipeline.name,
+            mode=mode,
+            targets=targets,
+            params=parsed_params,
+            run_id=run_id,
+        )
+
+        record = execute_plan(
+            pipeline_def=pipeline,
+            plan=plan,
+            workspace_root=paths.workspace_root,
+            stream_to_console=True,
+            paths=paths,
+        )
+
+        _print_run_summary(paths, record)
+
+        if record.status == "failed":
+            raise typer.Exit(code=1)
+
     except PipelineError as exc:
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
@@ -313,6 +391,41 @@ def inspect_asset(
         fmt = v.format or "-"
         hash_val = v.hash or "-"
         typer.echo(f"{v.run_id:<32} {fmt:<10} {v.created_at:<24} {hash_val}")
+
+
+# ---------------------------------------------------------------------------
+# Run summary helper
+# ---------------------------------------------------------------------------
+
+
+def _print_run_summary(paths: StoragePaths, record: RunRecord) -> None:
+    """Print a summary of a completed run."""
+    from collections import Counter
+
+    from orchetto.storage import get_latest_artefact
+
+    counts = Counter(record.steps.values())
+    run_count = counts.get("success", 0)
+    cached_count = counts.get("cached", 0)
+    skipped_count = counts.get("skipped", 0)
+    failed_count = counts.get("failed", 0)
+
+    typer.echo(f"Run: {record.run_id}")
+    typer.echo(f"  status:   {record.status}")
+    typer.echo(f"  pipeline: {record.pipeline_name}")
+    typer.echo(f"  mode:     {record.mode}")
+    typer.echo(
+        f"  steps:    {run_count} run, {cached_count} cached, "
+        f"{skipped_count} skipped, {failed_count} failed"
+    )
+    if record.produced_artifacts:
+        typer.echo("  artefacts:")
+        for asset_name in record.produced_artifacts:
+            artefact = get_latest_artefact(paths, asset_name)
+            if artefact is not None:
+                typer.echo(f"    {asset_name}: {artefact.path}")
+            else:
+                typer.echo(f"    {asset_name}: (path unavailable)")
 
 
 # ---------------------------------------------------------------------------
