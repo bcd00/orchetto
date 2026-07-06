@@ -1,0 +1,381 @@
+"""Execution engine – run an :class:`~orchetto.runtime.planner.ExecutionPlan`.
+
+This module implements Phase 11 (engine loop) of the plan.  The engine
+iterates over the planned steps in order, and for each step:
+
+1. Emits a ``step_started`` event to the run's JSONL event stream.
+2. Allocates output directories for each output asset.
+3. Resolves input paths (external assets use their URI; produced
+   assets use the latest registered artefact path).
+4. Builds and serializes a :class:`~orchetto.runtime.context.StepContext`.
+5. Invokes the appropriate :class:`~orchetto.executors.base.StepExecutor`.
+6. Emits ``stdout_line`` / ``stderr_line`` events for captured output.
+7. Emits ``step_finished`` or ``step_failed`` events.
+8. Updates the :class:`~orchetto.model.run.RunRecord` step status.
+
+For MVP, execution stops on the first failing step.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from orchetto.errors import ExecutionError, StorageError
+from orchetto.executors.base import ExecutorResult, StepExecutor
+from orchetto.model.defs import PipelineDef, StepDef
+from orchetto.model.run import (
+    RUN_FAILED,
+    RUN_RUNNING,
+    RUN_SUCCESS,
+    RunRecord,
+)
+from orchetto.runtime.context import StepContext, write_step_context
+from orchetto.runtime.planner import STATUS_PENDING, ExecutionPlan
+from orchetto.storage.artefacts import create_artefact_version_dir, get_latest_artefact
+from orchetto.storage.events import append_event
+from orchetto.storage.paths import StoragePaths, normalize_asset_name, utc_now_iso
+from orchetto.storage.runs import save_run_record
+
+__all__ = ["execute_plan", "get_executor"]
+
+# Step status constants for the run record.
+STEP_RUNNING = "running"
+STEP_SUCCESS = "success"
+STEP_FAILED = "failed"
+STEP_SKIPPED = "skipped"
+
+
+# ---------------------------------------------------------------------------
+# Executor registry
+# ---------------------------------------------------------------------------
+
+_default_executors: dict[str, StepExecutor] = {}
+
+
+def _ensure_default_executors() -> dict[str, StepExecutor]:
+    """Lazily build the default executor map (one instance per kind)."""
+    if not _default_executors:
+        from orchetto.executors.python_step import PythonStepExecutor
+        from orchetto.model.defs import STEP_PYTHON
+
+        _default_executors[STEP_PYTHON] = PythonStepExecutor()
+    return _default_executors
+
+
+def get_executor(step: StepDef) -> StepExecutor:
+    """Return the appropriate executor for *step*.
+
+    Args:
+        step: The step definition.
+
+    Returns:
+        A :class:`StepExecutor` instance for the step's kind.
+
+    Raises:
+        ExecutionError: If no executor is registered for the step kind.
+    """
+    executors = _ensure_default_executors()
+    executor = executors.get(step.kind)
+    if executor is None:
+        raise ExecutionError(
+            f"No executor registered for step kind {step.kind!r} (step {step.name!r})"
+        )
+    return executor
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+
+def execute_plan(
+    pipeline_def: PipelineDef,
+    plan: ExecutionPlan,
+    workspace_root: Path,
+    *,
+    stream_to_console: bool = True,
+    paths: StoragePaths | None = None,
+) -> RunRecord:
+    """Execute an :class:`ExecutionPlan` and return the updated run record.
+
+    The engine creates a :class:`RunRecord` (if *paths* already has one,
+    it is loaded), iterates over the planned steps, and invokes the
+    appropriate executor for each ``pending`` step.  Execution stops on
+    the first failure (MVP behaviour).
+
+    Args:
+        pipeline_def: The pipeline definition (used to look up step
+            definitions and external asset URIs).
+        plan: The execution plan to run.
+        workspace_root: Absolute path to the workspace root.
+        stream_to_console: If ``True``, stream step output to the console.
+        paths: Optional :class:`StoragePaths` instance.  If ``None``, one
+            is constructed from *workspace_root*.
+
+    Returns:
+        The updated :class:`RunRecord`.
+    """
+    if paths is None:
+        paths = StoragePaths(workspace_root)
+
+    run_id = plan.run_id
+
+    # Load or create the run record.
+    from orchetto.storage.runs import load_run_record
+
+    try:
+        record = load_run_record(paths, run_id)
+    except StorageError:
+        record = RunRecord(
+            run_id=run_id,
+            pipeline_name=pipeline_def.name,
+            status=RUN_RUNNING,
+            mode=plan.mode,
+            targets=list(plan.targets),
+            created_at=utc_now_iso(),
+        )
+
+    record.status = RUN_RUNNING
+    record.started_at = utc_now_iso()
+    save_run_record(paths, record)
+
+    # Build step lookup.
+    step_map: dict[str, StepDef] = {s.name: s for s in pipeline_def.steps}
+    external_map: dict[str, str] = {a.name: a.uri for a in pipeline_def.external_assets}
+
+    # Execute each planned step.
+    for planned_step in plan.steps:
+        if planned_step.status != STATUS_PENDING:
+            record.steps[planned_step.step_name] = STEP_SKIPPED
+            continue
+
+        step = step_map.get(planned_step.step_name)
+        if step is None:
+            append_event(
+                paths,
+                run_id,
+                {
+                    "type": "step_failed",
+                    "step": planned_step.step_name,
+                    "error": f"Step {planned_step.step_name!r} not found in pipeline definition",
+                },
+            )
+            record.steps[planned_step.step_name] = STEP_FAILED
+            record.status = RUN_FAILED
+            record.finished_at = utc_now_iso()
+            save_run_record(paths, record)
+            return record
+
+        success = _execute_single_step(
+            step=step,
+            run_id=run_id,
+            paths=paths,
+            external_map=external_map,
+            stream_to_console=stream_to_console,
+        )
+
+        if not success:
+            record.steps[step.name] = STEP_FAILED
+            record.status = RUN_FAILED
+            record.finished_at = utc_now_iso()
+            save_run_record(paths, record)
+            return record
+
+        record.steps[step.name] = STEP_SUCCESS
+        # Persist after each step so a crash doesn't lose completed steps.
+        _update_produced_artifacts(paths, record, step, run_id)
+        save_run_record(paths, record)
+
+    # All steps succeeded.
+    record.status = RUN_SUCCESS
+    record.finished_at = utc_now_iso()
+    save_run_record(paths, record)
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Internal: single step execution
+# ---------------------------------------------------------------------------
+
+
+def _execute_single_step(
+    step: StepDef,
+    run_id: str,
+    paths: StoragePaths,
+    external_map: dict[str, str],
+    *,
+    stream_to_console: bool = True,
+) -> bool:
+    """Execute a single step.
+
+    Returns ``True`` on success, ``False`` on failure.
+    """
+    # Emit step_started event.
+    append_event(
+        paths,
+        run_id,
+        {
+            "type": "step_started",
+            "step": step.name,
+            "kind": step.kind,
+        },
+    )
+
+    # Resolve inputs (keyed by asset name for the runtime API).
+    inputs: dict[str, str] = {}
+    for _port_name, asset_name in step.inputs.items():
+        input_path = _resolve_input_path(paths, asset_name, external_map)
+        inputs[asset_name] = input_path
+
+    # Allocate outputs (keyed by asset name for the runtime API).
+    outputs: dict[str, str] = {}
+    for _port_name, asset_name in step.outputs.items():
+        version_dir = create_artefact_version_dir(paths, asset_name, run_id)
+        outputs[asset_name] = str(version_dir)
+
+    # Build and serialize step context.
+    ctx = StepContext(
+        run_id=run_id,
+        step_name=step.name,
+        params={},
+        inputs=inputs,
+        outputs=outputs,
+        orchetto_dir=str(paths.pipeline_root),
+        workspace_root=str(paths.workspace_root),
+    )
+    write_step_context(paths, ctx)
+
+    # Determine log file path.  A short hash of the step name is
+    # appended to avoid collisions between steps whose names normalise
+    # to the same filesystem component (e.g. ``step:a`` vs ``step_a``).
+    name_hash = hashlib.sha256(step.name.encode()).hexdigest()[:8]
+    log_file = paths.logs_dir(run_id) / f"{normalize_asset_name(step.name)}_{name_hash}.log"
+
+    # Get executor and execute.
+    try:
+        executor = get_executor(step)
+        result: ExecutorResult = executor.execute(
+            step,
+            ctx,
+            log_file=log_file,
+            stream_to_console=stream_to_console,
+        )
+    except Exception as exc:
+        append_event(
+            paths,
+            run_id,
+            {
+                "type": "step_failed",
+                "step": step.name,
+                "error": str(exc),
+            },
+        )
+        return False
+
+    # Emit stdout/stderr line events.
+    for line in result.stdout.splitlines():
+        append_event(
+            paths,
+            run_id,
+            {"type": "stdout_line", "step": step.name, "line": line},
+        )
+    for line in result.stderr.splitlines():
+        append_event(
+            paths,
+            run_id,
+            {"type": "stderr_line", "step": step.name, "line": line},
+        )
+
+    # Emit finish/fail event.
+    if result.success:
+        append_event(
+            paths,
+            run_id,
+            {
+                "type": "step_finished",
+                "step": step.name,
+                "returncode": result.returncode,
+            },
+        )
+        return True
+
+    append_event(
+        paths,
+        run_id,
+        {
+            "type": "step_failed",
+            "step": step.name,
+            "returncode": result.returncode,
+            "error": result.error or "",
+        },
+    )
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Internal: input path resolution
+# ---------------------------------------------------------------------------
+
+
+def _resolve_input_path(
+    paths: StoragePaths,
+    asset_name: str,
+    external_map: dict[str, str],
+) -> str:
+    """Resolve the physical path for an input asset.
+
+    For external assets, the URI is resolved relative to the workspace
+    root.  For produced assets, the latest registered artefact's
+    ``path`` is used.
+
+    Args:
+        paths: :class:`StoragePaths` instance.
+        asset_name: Logical asset name.
+        external_map: Mapping of external asset name -> URI.
+
+    Returns:
+        The absolute path string for the asset.
+
+    Raises:
+        ExecutionError: If a produced asset has no registered version.
+    """
+    if asset_name in external_map:
+        uri = external_map[asset_name]
+        p = Path(uri)
+        if not p.is_absolute():
+            p = paths.workspace_root / p
+        return str(p.resolve())
+
+    # Produced asset: look up the latest artefact record.
+    record = get_latest_artefact(paths, asset_name)
+    if record is None:
+        raise ExecutionError(
+            f"Input asset {asset_name!r} has no registered version; "
+            f"the producing step may not have been executed yet."
+        )
+    return record.path
+
+
+# ---------------------------------------------------------------------------
+# Internal: produced-artefact tracking
+# ---------------------------------------------------------------------------
+
+
+def _update_produced_artifacts(
+    paths: StoragePaths,
+    record: RunRecord,
+    step: StepDef,
+    run_id: str,
+) -> None:
+    """Update ``record.produced_artifacts`` with outputs registered by *step*.
+
+    After a step succeeds, check each declared output asset for a
+    ``metadata.json`` in the run's version directory.  If present, the
+    artefact was registered (e.g. via ``save()`` in the subprocess) and
+    its name is added to ``produced_artifacts`` if not already present.
+    """
+    for asset_name in step.outputs.values():
+        metadata_file = paths.artefact_metadata_file(asset_name, run_id)
+        if metadata_file.exists() and asset_name not in record.produced_artifacts:
+            record.produced_artifacts.append(asset_name)

@@ -13,6 +13,9 @@ Public API:
   validated step graph.
 * :class:`ExecutionPlan` / :class:`PlannedStep` – planned execution
   data structures.
+* :func:`execute_plan` – run an :class:`ExecutionPlan` end-to-end.
+* :func:`build_step_env` – build the environment dict for a step
+  subprocess.
 """
 
 from __future__ import annotations
@@ -31,6 +34,13 @@ from orchetto.runtime.context import (
     step_context_to_dict,
     write_step_context,
 )
+from orchetto.runtime.engine import execute_plan, get_executor
+from orchetto.runtime.env import (
+    ORCHETTO_RUN_ID_ENV,
+    ORCHETTO_STEP_NAME_ENV,
+    ORCHETTO_WORKSPACE_ROOT_ENV,
+    build_step_env,
+)
 from orchetto.runtime.planner import (
     ExecutionPlan,
     PlannedStep,
@@ -42,12 +52,18 @@ from orchetto.runtime.planner import (
 __all__ = [
     "ExecutionPlan",
     "ORCHETTO_CONTEXT_PATH_ENV",
+    "ORCHETTO_RUN_ID_ENV",
+    "ORCHETTO_STEP_NAME_ENV",
+    "ORCHETTO_WORKSPACE_ROOT_ENV",
     "PlannedStep",
     "RunContext",
     "StepContext",
+    "build_step_env",
     "create_run",
     "detect_git_commit",
+    "execute_plan",
     "generate_run_id",
+    "get_executor",
     "load_step_context_from_env",
     "load_step_context_from_file",
     "plan_execution",
