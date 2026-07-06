@@ -19,6 +19,8 @@ if called with a callable-mode step.
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from orchetto.errors import ExecutionError
+from orchetto.executors._streaming import capture_stream, paths_from_ctx
 from orchetto.executors.base import ExecutorResult, StepExecutor
 from orchetto.runtime.env import build_step_env
 
@@ -100,7 +103,7 @@ class PythonStepExecutor(StepExecutor):
         # the engine; we pass its path via the env var.
         from orchetto.runtime.context import step_context_file
 
-        context_file = step_context_file(_paths_from_ctx(ctx), ctx.run_id, ctx.step_name)
+        context_file = step_context_file(paths_from_ctx(ctx), ctx.run_id, ctx.step_name)
         step_env = build_step_env(ctx, str(context_file), base_env=env)
 
         # Build the command.
@@ -130,14 +133,15 @@ class PythonStepExecutor(StepExecutor):
                 cwd=str(workspace_root),
                 text=True,
                 bufsize=1,
+                start_new_session=True,
             )
 
             stdout_thread = threading.Thread(
-                target=_capture_stream,
+                target=capture_stream,
                 args=(proc.stdout, log_fh, stream_to_console, prefix, stdout_lines, log_lock),
             )
             stderr_thread = threading.Thread(
-                target=_capture_stream,
+                target=capture_stream,
                 args=(
                     proc.stderr,
                     log_fh,
@@ -156,17 +160,19 @@ class PythonStepExecutor(StepExecutor):
                     returncode = proc.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     timed_out = True
-                    proc.kill()
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                     returncode = proc.wait()
 
                 stdout_thread.join()
                 stderr_thread.join()
             finally:
                 if proc.poll() is None:
-                    proc.kill()
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                     proc.wait()
-                stdout_thread.join(timeout=5)
-                stderr_thread.join(timeout=5)
+                if stdout_thread.is_alive():
+                    stdout_thread.join(timeout=5)
+                if stderr_thread.is_alive():
+                    stderr_thread.join(timeout=5)
 
             log_fh.write(f"=== Exit code: {returncode} ===\n")
             if timed_out:
@@ -196,42 +202,3 @@ class PythonStepExecutor(StepExecutor):
             log_file=log_file,
             error=error,
         )
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-
-def _capture_stream(
-    stream: Any,
-    log_fh: Any,
-    stream_to_console: bool,
-    prefix: str,
-    lines: list[str],
-    log_lock: threading.Lock,
-    label: str = "",
-) -> None:
-    """Read lines from *stream*, append to *lines*, write to log and console.
-
-    Uses *log_lock* to synchronise writes to the shared log file handle.
-    """
-    assert stream is not None
-    console_prefix = prefix
-    if label:
-        console_prefix = f"{prefix}{label}: "
-    for raw in stream:
-        line = raw.rstrip("\n")
-        lines.append(line)
-        with log_lock:
-            log_fh.write(line + "\n")
-            log_fh.flush()
-        if stream_to_console:
-            print(f"{console_prefix}{line}", file=sys.stderr if label else sys.stdout)
-
-
-def _paths_from_ctx(ctx: Any):
-    """Build a StoragePaths from a StepContext's workspace_root."""
-    from orchetto.storage.paths import StoragePaths
-
-    return StoragePaths(Path(ctx.workspace_root))

@@ -56,10 +56,12 @@ _default_executors: dict[str, StepExecutor] = {}
 def _ensure_default_executors() -> dict[str, StepExecutor]:
     """Lazily build the default executor map (one instance per kind)."""
     if not _default_executors:
+        from orchetto.executors.bash import BashStepExecutor
         from orchetto.executors.python_step import PythonStepExecutor
-        from orchetto.model.defs import STEP_PYTHON
+        from orchetto.model.defs import STEP_BASH, STEP_PYTHON
 
         _default_executors[STEP_PYTHON] = PythonStepExecutor()
+        _default_executors[STEP_BASH] = BashStepExecutor()
     return _default_executors
 
 

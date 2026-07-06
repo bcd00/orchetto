@@ -16,9 +16,11 @@ Public API:
 from __future__ import annotations
 
 from orchetto.executors.base import ExecutorResult, StepExecutor
+from orchetto.executors.bash import BashStepExecutor
 from orchetto.executors.python_step import PythonStepExecutor
 
 __all__ = [
+    "BashStepExecutor",
     "ExecutorResult",
     "PythonStepExecutor",
     "StepExecutor",

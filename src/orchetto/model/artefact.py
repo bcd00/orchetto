@@ -26,6 +26,9 @@ class ArtefactRecord:
         size_bytes: Size of the artefact payload in bytes.
         created_at: ISO-8601 timestamp.
         metadata: Free-form metadata dict.
+        files: List of per-file metadata dicts (path, format, hash,
+            size_bytes) when an artefact consists of multiple files.
+            Empty for single-file artefacts.
     """
 
     asset_name: str
@@ -37,3 +40,4 @@ class ArtefactRecord:
     size_bytes: int | None = None
     created_at: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    files: list[dict[str, Any]] = field(default_factory=list)
