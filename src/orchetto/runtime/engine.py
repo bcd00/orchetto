@@ -253,49 +253,75 @@ def _execute_single_step(
         },
     )
 
-    # Resolve inputs (keyed by asset name for the runtime API).
-    inputs: dict[str, str] = {}
-    for _port_name, asset_name in step.inputs.items():
-        input_path = _resolve_input_path(paths, asset_name, external_map)
-        inputs[asset_name] = input_path
-
-    # Validate external asset inputs before execution.
-    # Deduplicate by asset name so that an asset referenced via multiple
-    # input ports is only validated once per step.
+    # Resolve inputs, verify external assets exist, and run validators –
+    # all in a single deduplicated pass over step.inputs.
     # MVP note: the same external asset is re-validated per consuming step.
     # A cache keyed by (asset_name, run_id) could avoid redundant work but
     # is deferred for simplicity.
+    inputs: dict[str, str] = {}
     seen_assets: set[str] = set()
     for _port_name, asset_name in step.inputs.items():
         if asset_name in seen_assets:
             continue
         seen_assets.add(asset_name)
-        ext_def = external_defs.get(asset_name)
-        if ext_def is not None and ext_def.validators:
-            # Source includes the consuming step name to avoid file
-            # collisions when multiple steps consume the same external asset.
-            batch = run_validators(
-                ext_def.validators,
-                inputs[asset_name],
-                asset_name,
-                source=f"external:{step.name}",
+
+        # Resolve the physical path for this asset.
+        try:
+            input_path = _resolve_input_path(paths, asset_name, external_map)
+        except ExecutionError as exc:
+            append_event(
+                paths,
+                run_id,
+                {
+                    "type": "step_failed",
+                    "step": step.name,
+                    "error": str(exc),
+                },
             )
-            persist_validation_results(paths, run_id, batch)
-            _emit_validation_events(paths, run_id, step.name, batch)
-            if batch.failed:
+            return False
+        inputs[asset_name] = input_path
+
+        # For external assets, verify the file exists before execution.
+        if asset_name in external_map:
+            if not Path(input_path).exists():
                 append_event(
                     paths,
                     run_id,
                     {
                         "type": "step_failed",
                         "step": step.name,
-                        "error": (
-                            f"External asset validation failed for {asset_name!r}: "
-                            + "; ".join(r.summary for r in batch.results if r.status == FAIL)
-                        ),
+                        "error": (f"External asset {asset_name!r} not found at {input_path}"),
                     },
                 )
                 return False
+
+            # Run validators if any are declared.
+            ext_def = external_defs.get(asset_name)
+            if ext_def is not None and ext_def.validators:
+                # Source includes the consuming step name to avoid file
+                # collisions when multiple steps consume the same external asset.
+                batch = run_validators(
+                    ext_def.validators,
+                    input_path,
+                    asset_name,
+                    source=f"external:{step.name}",
+                )
+                persist_validation_results(paths, run_id, batch)
+                _emit_validation_events(paths, run_id, step.name, batch)
+                if batch.failed:
+                    append_event(
+                        paths,
+                        run_id,
+                        {
+                            "type": "step_failed",
+                            "step": step.name,
+                            "error": (
+                                f"External asset validation failed for {asset_name!r}: "
+                                + "; ".join(r.summary for r in batch.results if r.status == FAIL)
+                            ),
+                        },
+                    )
+                    return False
 
     # Allocate outputs (keyed by asset name for the runtime API).
     outputs: dict[str, str] = {}

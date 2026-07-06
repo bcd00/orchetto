@@ -105,8 +105,7 @@ def test_execute_plan_combined_external_python_bash(
             name="bash_step",
             kind="bash",
             command=(
-                'cat "$ORCHETTO_INPUT_T" > "$ORCHETTO_OUTPUT_O/data.json"'
-                ' && echo "bash step done"'
+                'cat "$ORCHETTO_INPUT_T" > "$ORCHETTO_OUTPUT_O/data.json" && echo "bash step done"'
             ),
             inputs={"t": "x.transformed"},
             outputs={"o": "x.final"},
@@ -218,3 +217,143 @@ def test_execute_plan_failure_stops_downstream_mixed(
     types = [e["type"] for e in events]
     assert "step_failed" in types
     assert types.count("step_started") == 1
+
+
+# ---------------------------------------------------------------------------
+# Missing external asset causes clean failure before execution
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_missing_external_asset_fails_before_execution(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A missing external asset file causes the step to fail before execution.
+
+    The step body never executes – the engine detects the missing file
+    after emitting step_started and fails cleanly before invoking the executor.
+    """
+    py_src = _write_source(
+        tmp_path,
+        "consumer",
+        """
+        from orchetto.runtime_api import load
+        load("raw.data")
+        """,
+    )
+
+    steps = (
+        StepDef(
+            name="consumer",
+            kind="python",
+            source=str(py_src),
+            inputs={"raw": "raw.data"},
+            outputs={"o": "x.out"},
+        ),
+    )
+    pipeline = PipelineDef(
+        name="missing_ext",
+        steps=steps,
+        external_assets=(ExternalAssetDef(name="raw.data", uri="nonexistent.json"),),
+    )
+
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        targets=["consumer"],
+    )
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "failed"
+    assert record.steps.get("consumer") == "failed"
+
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert "step_started" in types
+    assert "step_failed" in types
+    # The step should not have finished – it failed before execution.
+    assert "step_finished" not in types
+    # The error message should mention the missing external asset.
+    fail_events = [e for e in events if e["type"] == "step_failed"]
+    assert any("not found" in e.get("error", "") for e in fail_events)
+    # No stdout/stderr lines – the step body never ran.
+    assert "stdout_line" not in types
+    assert "stderr_line" not in types
+
+
+# ---------------------------------------------------------------------------
+# Missing produced artefact causes clean failure (not unhandled exception)
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_missing_produced_artefact_fails_cleanly(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A step whose input asset has no registered version fails cleanly.
+
+    The producing step was never run, so _resolve_input_path raises
+    ExecutionError.  The engine should catch it, emit step_failed, and
+    return a failed RunRecord – not propagate an unhandled exception.
+    """
+    py_src = _write_source(
+        tmp_path,
+        "downstream",
+        """
+        from orchetto.runtime_api import load
+        load("x.upstream")
+        """,
+    )
+
+    steps = (
+        StepDef(
+            name="upstream",
+            kind="python",
+            source=str(_write_source(tmp_path, "upstream", "print('up')")),
+            outputs={"o": "x.upstream"},
+        ),
+        StepDef(
+            name="downstream",
+            kind="python",
+            source=str(py_src),
+            inputs={"u": "x.upstream"},
+            outputs={"o": "x.downstream"},
+        ),
+    )
+    pipeline = PipelineDef(name="missing_produced", steps=steps)
+
+    # Plan only the downstream step in exclusive mode – upstream never
+    # runs, so x.upstream has no registered artefact version.
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        mode="exclusive",
+        targets=["downstream"],
+    )
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "failed"
+    assert record.steps.get("downstream") == "failed"
+
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert "step_failed" in types
+    assert "step_finished" not in types
+    # No stdout/stderr lines – the step body never ran.
+    assert "stdout_line" not in types
