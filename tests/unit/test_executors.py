@@ -529,7 +529,7 @@ def test_execute_plan_single_python_step(
     types = [e["type"] for e in events]
     assert "step_started" in types
     assert "step_finished" in types
-    assert "stdout_line" in types
+    assert "step_stdout" in types
 
     # Check log file exists (engine appends a short hash to the name).
     log_files = list(paths.logs_dir(run_id).glob("hello_*.log"))
@@ -657,13 +657,13 @@ def test_execute_plan_with_save_and_load(
     assert "x.produced" in record.produced_artifacts
 
     events = read_events(paths, run_id)
-    # Should have step_started, stdout_line, step_finished for both steps.
+    # Should have step_started, step_stdout, step_finished for both steps.
     types = [e["type"] for e in events]
     assert types.count("step_started") == 2
     assert types.count("step_finished") == 2
 
     # Verify the consumer saw the producer's output.
-    stdout_events = [e for e in events if e["type"] == "stdout_line"]
+    stdout_events = [e for e in events if e["type"] == "step_stdout"]
     consumer_lines = [e["line"] for e in stdout_events if e.get("step") == "consumer"]
     assert any("consumed: 10" in line for line in consumer_lines)
 
@@ -720,7 +720,7 @@ def test_execute_plan_with_external_input(
 
     assert record.status == "success"
     events = read_events(paths, run_id)
-    stdout_events = [e for e in events if e["type"] == "stdout_line"]
+    stdout_events = [e for e in events if e["type"] == "step_stdout"]
     assert any("ext value: 99" in e["line"] for e in stdout_events)
 
 

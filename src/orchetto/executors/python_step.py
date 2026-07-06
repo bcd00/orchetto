@@ -24,6 +24,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,7 @@ class PythonStepExecutor(StepExecutor):
         stream_to_console: bool = True,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> ExecutorResult:
         """Execute a Python ``source`` step in a subprocess.
 
@@ -66,6 +68,8 @@ class PythonStepExecutor(StepExecutor):
             timeout: Optional timeout in seconds.  If the subprocess does
                 not finish within this duration, it is killed and the
                 step is marked as failed.
+            on_event: Optional callback for each stdout/stderr line.
+                When provided, direct console printing is suppressed.
 
         Returns:
             An :class:`ExecutorResult`.
@@ -139,6 +143,7 @@ class PythonStepExecutor(StepExecutor):
             stdout_thread = threading.Thread(
                 target=capture_stream,
                 args=(proc.stdout, log_fh, stream_to_console, prefix, stdout_lines, log_lock),
+                kwargs={"on_event": on_event, "step_name": ctx.step_name},
             )
             stderr_thread = threading.Thread(
                 target=capture_stream,
@@ -151,6 +156,7 @@ class PythonStepExecutor(StepExecutor):
                     log_lock,
                     "STDERR",
                 ),
+                kwargs={"on_event": on_event, "step_name": ctx.step_name},
             )
             try:
                 stdout_thread.start()

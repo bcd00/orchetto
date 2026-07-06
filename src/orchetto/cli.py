@@ -148,6 +148,7 @@ def run(
     Loads the pipeline, builds an execution plan, creates a run record,
     executes the plan, and prints a summary.
     """
+    from orchetto.console import ConsoleRenderer
     from orchetto.errors import PipelineError
     from orchetto.graph import build_graphs
     from orchetto.model.defs import validate_pipeline_def
@@ -207,6 +208,7 @@ def run(
             workspace_root=paths.workspace_root,
             stream_to_console=True,
             paths=paths,
+            on_event=ConsoleRenderer(),
         )
 
         _print_run_summary(paths, record)

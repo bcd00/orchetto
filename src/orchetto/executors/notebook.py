@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,7 @@ class NotebookStepExecutor(StepExecutor):
         stream_to_console: bool = True,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> ExecutorResult:
         """Execute a notebook step in a fresh kernel.
 
@@ -78,6 +80,10 @@ class NotebookStepExecutor(StepExecutor):
             stream_to_console: If ``True``, echo output to the console.
             env: Additional env vars merged on top of the base environment.
             timeout: Optional timeout in seconds.
+            on_event: Optional callback for each stdout/stderr line.
+                When provided, direct console printing is suppressed.
+                Events from notebook execution include a ``cell`` field
+                with the cell index for cell-scoped output.
 
         Returns:
             An :class:`ExecutorResult`.  On success, ``extra`` contains
@@ -184,14 +190,34 @@ class NotebookStepExecutor(StepExecutor):
             log_fh.flush()
 
             # -- streaming helpers (closures over log_fh) ---------------
-            def emit(line: str, *, label: str = "") -> None:
-                """Write *line* to log, capture list, and optionally console."""
+            def emit(line: str, *, label: str = "", cell: int | None = None) -> None:
+                """Write *line* to log, capture list, and optionally console.
+
+                When *on_event* is provided, emit a structured event
+                instead of printing directly.  The *cell* field is
+                included in the event when available.
+                """
                 with log_lock:
                     log_fh.write(line + "\n")
                     log_fh.flush()
                 (stderr_lines if label else stdout_lines).append(line)
-                if stream_to_console:
+                if on_event is not None:
+                    event: dict[str, Any] = {
+                        "type": "step_stderr" if label else "step_stdout",
+                        "step": ctx.step_name,
+                        "line": line,
+                    }
+                    if cell is not None:
+                        event["cell"] = cell
+                    on_event(event)
+                elif stream_to_console:
                     p = f"{prefix}{label}: " if label else prefix
+                    if cell is not None:
+                        p = (
+                            f"{prefix}[cell {cell}] {label}: "
+                            if label
+                            else f"{prefix}[cell {cell}] "
+                        )
                     print(f"{p}{line}", file=sys.stderr if label else sys.stdout)
 
             def on_cell_start(cell: Any, cell_index: int, **kw: Any) -> None:
@@ -199,9 +225,9 @@ class NotebookStepExecutor(StepExecutor):
                 if cell.get("cell_type") != "code":
                     return
                 source = _cell_source(cell)
-                emit(f"--- Cell {cell_index} ---")
+                emit(f"--- Cell {cell_index} ---", cell=cell_index)
                 for line in source.splitlines():
-                    emit(line)
+                    emit(line, cell=cell_index)
 
             def on_cell_executed(cell: Any, cell_index: int, **kw: Any) -> None:
                 """Stream cell outputs after execution."""
@@ -212,13 +238,13 @@ class NotebookStepExecutor(StepExecutor):
                         name = output.get("name", "stdout")
                         label = "STDERR" if name == "stderr" else ""
                         for line in text.rstrip("\n").splitlines() or [""]:
-                            emit(line, label=label)
+                            emit(line, label=label, cell=cell_index)
                     elif otype == "error":
                         ename = output.get("ename", "Error")
                         evalue = output.get("evalue", "")
-                        emit(f"{ename}: {evalue}", label="STDERR")
+                        emit(f"{ename}: {evalue}", label="STDERR", cell=cell_index)
                         for line in output.get("traceback", []):
-                            emit(line, label="STDERR")
+                            emit(line, label="STDERR", cell=cell_index)
 
             # -- create client and execute --------------------------------
             client = NotebookClient(

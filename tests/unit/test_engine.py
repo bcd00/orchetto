@@ -149,9 +149,12 @@ def test_execute_plan_combined_external_python_bash(
     # Verify events.
     events = read_events(paths, run_id)
     types = [e["type"] for e in events]
+    assert "run_started" in types
+    assert "run_finished" in types
     assert types.count("step_started") == 2
     assert types.count("step_finished") == 2
-    stdout_lines = [e["line"] for e in events if e["type"] == "stdout_line"]
+    assert types.count("artefact_registered") == 2
+    stdout_lines = [e["line"] for e in events if e["type"] == "step_stdout"]
     assert any("python step done" in line for line in stdout_lines)
     assert any("bash step done" in line for line in stdout_lines)
 
@@ -216,6 +219,7 @@ def test_execute_plan_failure_stops_downstream_mixed(
     events = read_events(paths, run_id)
     types = [e["type"] for e in events]
     assert "step_failed" in types
+    assert "run_finished" in types
     assert types.count("step_started") == 1
 
 
@@ -285,8 +289,8 @@ def test_execute_plan_missing_external_asset_fails_before_execution(
     fail_events = [e for e in events if e["type"] == "step_failed"]
     assert any("not found" in e.get("error", "") for e in fail_events)
     # No stdout/stderr lines – the step body never ran.
-    assert "stdout_line" not in types
-    assert "stderr_line" not in types
+    assert "step_stdout" not in types
+    assert "step_stderr" not in types
 
 
 # ---------------------------------------------------------------------------
@@ -356,4 +360,4 @@ def test_execute_plan_missing_produced_artefact_fails_cleanly(
     assert "step_failed" in types
     assert "step_finished" not in types
     # No stdout/stderr lines – the step body never ran.
-    assert "stdout_line" not in types
+    assert "step_stdout" not in types

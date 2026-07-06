@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,7 @@ def execute_plan(
     *,
     stream_to_console: bool = True,
     paths: StoragePaths | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> RunRecord:
     """Execute an :class:`ExecutionPlan` and return the updated run record.
 
@@ -127,6 +129,10 @@ def execute_plan(
         stream_to_console: If ``True``, stream step output to the console.
         paths: Optional :class:`StoragePaths` instance.  If ``None``, one
             is constructed from *workspace_root*.
+        on_event: Optional callback invoked for every event (run lifecycle,
+            step lifecycle, stdout/stderr, validation, artefact registration).
+            When provided, the callback handles console rendering and
+            ``stream_to_console`` is ignored by executors.
 
     Returns:
         The updated :class:`RunRecord`.
@@ -155,6 +161,20 @@ def execute_plan(
     record.started_at = utc_now_iso()
     save_run_record(paths, record)
 
+    # Emit run_started event.
+    _emit_event(
+        paths,
+        run_id,
+        on_event,
+        {
+            "type": "run_started",
+            "run_id": run_id,
+            "pipeline": pipeline_def.name,
+            "mode": plan.mode,
+            "targets": list(plan.targets),
+        },
+    )
+
     # Build step lookup.
     step_map: dict[str, StepDef] = {s.name: s for s in pipeline_def.steps}
     external_map: dict[str, str] = {a.name: a.uri for a in pipeline_def.external_assets}
@@ -168,18 +188,16 @@ def execute_plan(
 
         step = step_map.get(planned_step.step_name)
         if step is None:
-            append_event(
+            _emit_event(
                 paths,
                 run_id,
-                {
-                    "type": "step_started",
-                    "step": planned_step.step_name,
-                    "kind": "unknown",
-                },
+                on_event,
+                {"type": "step_started", "step": planned_step.step_name, "kind": "unknown"},
             )
-            append_event(
+            _emit_event(
                 paths,
                 run_id,
+                on_event,
                 {
                     "type": "step_failed",
                     "step": planned_step.step_name,
@@ -190,6 +208,12 @@ def execute_plan(
             record.status = RUN_FAILED
             record.finished_at = utc_now_iso()
             save_run_record(paths, record)
+            _emit_event(
+                paths,
+                run_id,
+                on_event,
+                {"type": "run_finished", "run_id": run_id, "status": record.status},
+            )
             return record
 
         success = _execute_single_step(
@@ -200,6 +224,7 @@ def execute_plan(
             external_defs=external_defs,
             stream_to_console=stream_to_console,
             params=record.params,
+            on_event=on_event,
         )
 
         if not success:
@@ -207,6 +232,12 @@ def execute_plan(
             record.status = RUN_FAILED
             record.finished_at = utc_now_iso()
             save_run_record(paths, record)
+            _emit_event(
+                paths,
+                run_id,
+                on_event,
+                {"type": "run_finished", "run_id": run_id, "status": record.status},
+            )
             return record
 
         record.steps[step.name] = STEP_SUCCESS
@@ -218,6 +249,12 @@ def execute_plan(
     record.status = RUN_SUCCESS
     record.finished_at = utc_now_iso()
     save_run_record(paths, record)
+    _emit_event(
+        paths,
+        run_id,
+        on_event,
+        {"type": "run_finished", "run_id": run_id, "status": record.status},
+    )
     return record
 
 
@@ -235,6 +272,7 @@ def _execute_single_step(
     *,
     stream_to_console: bool = True,
     params: dict[str, Any] | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> bool:
     """Execute a single step.
 
@@ -248,14 +286,11 @@ def _execute_single_step(
        If any validator fails, the step is marked as failed.
     """
     # Emit step_started event.
-    append_event(
+    _emit_event(
         paths,
         run_id,
-        {
-            "type": "step_started",
-            "step": step.name,
-            "kind": step.kind,
-        },
+        on_event,
+        {"type": "step_started", "step": step.name, "kind": step.kind},
     )
 
     # Resolve inputs, verify external assets exist, and run validators –
@@ -274,14 +309,11 @@ def _execute_single_step(
         try:
             input_path = _resolve_input_path(paths, asset_name, external_map)
         except ExecutionError as exc:
-            append_event(
+            _emit_event(
                 paths,
                 run_id,
-                {
-                    "type": "step_failed",
-                    "step": step.name,
-                    "error": str(exc),
-                },
+                on_event,
+                {"type": "step_failed", "step": step.name, "error": str(exc)},
             )
             return False
         inputs[asset_name] = input_path
@@ -289,13 +321,14 @@ def _execute_single_step(
         # For external assets, verify the file exists before execution.
         if asset_name in external_map:
             if not Path(input_path).exists():
-                append_event(
+                _emit_event(
                     paths,
                     run_id,
+                    on_event,
                     {
                         "type": "step_failed",
                         "step": step.name,
-                        "error": (f"External asset {asset_name!r} not found at {input_path}"),
+                        "error": f"External asset {asset_name!r} not found at {input_path}",
                     },
                 )
                 return False
@@ -312,11 +345,12 @@ def _execute_single_step(
                     source=f"external:{step.name}",
                 )
                 persist_validation_results(paths, run_id, batch)
-                _emit_validation_events(paths, run_id, step.name, batch)
+                _emit_validation_events(paths, run_id, step.name, batch, on_event)
                 if batch.failed:
-                    append_event(
+                    _emit_event(
                         paths,
                         run_id,
+                        on_event,
                         {
                             "type": "step_failed",
                             "step": step.name,
@@ -357,6 +391,18 @@ def _execute_single_step(
     # MVP.  They default to None for all executor types.  Wiring them through
     # from the engine is deferred to a later phase (e.g. per-step timeout
     # configuration, env injection from pipeline settings).
+
+    # Wrap the on_event callback so that events emitted by the executor
+    # (e.g. step_stdout/step_stderr with cell info from notebooks) are
+    # also persisted to the JSONL stream.  Without this wrapping, cell
+    # metadata would be lost on replay.
+    executor_on_event: Callable[[dict[str, Any]], None] | None = None
+    if on_event is not None:
+
+        def executor_on_event(event: dict[str, Any]) -> None:
+            append_event(paths, run_id, event)
+            on_event(event)
+
     try:
         executor = get_executor(step)
         result: ExecutorResult = executor.execute(
@@ -364,44 +410,51 @@ def _execute_single_step(
             ctx,
             log_file=log_file,
             stream_to_console=stream_to_console,
+            on_event=executor_on_event,
         )
     except Exception as exc:
-        append_event(
+        _emit_event(
             paths,
             run_id,
-            {
-                "type": "step_failed",
-                "step": step.name,
-                "error": str(exc),
-            },
+            on_event,
+            {"type": "step_failed", "step": step.name, "error": str(exc)},
         )
         return False
 
-    # Emit stdout/stderr line events.
-    for line in result.stdout.splitlines():
-        append_event(
-            paths,
-            run_id,
-            {"type": "stdout_line", "step": step.name, "line": line},
-        )
-    for line in result.stderr.splitlines():
-        append_event(
-            paths,
-            run_id,
-            {"type": "stderr_line", "step": step.name, "line": line},
-        )
+    # Persist stdout/stderr lines to the JSONL stream for replay.
+    # When on_event is provided, the executor already persisted these
+    # in real time (via the wrapped callback above), so we skip the
+    # post-hoc emission to avoid duplicates.
+    if on_event is None:
+        for line in result.stdout.splitlines():
+            append_event(
+                paths,
+                run_id,
+                {"type": "step_stdout", "step": step.name, "line": line},
+            )
+        for line in result.stderr.splitlines():
+            append_event(
+                paths,
+                run_id,
+                {"type": "step_stderr", "step": step.name, "line": line},
+            )
 
-    # Emit finish/fail event.
+    # Emit artefact_registered events for outputs that were registered.
     if result.success:
-        append_event(
-            paths,
-            run_id,
-            {
-                "type": "step_finished",
-                "step": step.name,
-                "returncode": result.returncode,
-            },
-        )
+        for asset_name in step.outputs.values():
+            metadata_file = paths.artefact_metadata_file(asset_name, run_id)
+            if metadata_file.exists():
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {
+                        "type": "artefact_registered",
+                        "step": step.name,
+                        "asset": asset_name,
+                        "path": str(metadata_file.parent),
+                    },
+                )
 
         # Validate step outputs after successful execution.
         # MVP note: the artefact has already been registered on disk by the
@@ -424,11 +477,12 @@ def _execute_single_step(
                 source=step.name,
             )
             persist_validation_results(paths, run_id, batch)
-            _emit_validation_events(paths, run_id, step.name, batch)
+            _emit_validation_events(paths, run_id, step.name, batch, on_event)
             if batch.failed:
-                append_event(
+                _emit_event(
                     paths,
                     run_id,
+                    on_event,
                     {
                         "type": "step_failed",
                         "step": step.name,
@@ -440,11 +494,19 @@ def _execute_single_step(
                 )
                 return False
 
+        # All validations passed — emit step_finished.
+        _emit_event(
+            paths,
+            run_id,
+            on_event,
+            {"type": "step_finished", "step": step.name, "returncode": result.returncode},
+        )
         return True
 
-    append_event(
+    _emit_event(
         paths,
         run_id,
+        on_event,
         {
             "type": "step_failed",
             "step": step.name,
@@ -465,6 +527,7 @@ def _emit_validation_events(
     run_id: str,
     step_name: str,
     batch: ValidationBatch,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     """Emit ``validation_passed`` / ``validation_failed`` events for a batch."""
     for result in batch.results:
@@ -473,9 +536,10 @@ def _emit_validation_events(
             FAIL: "validation_failed",
             WARN: "validation_warned",
         }.get(result.status, "validation_warned")
-        append_event(
+        _emit_event(
             paths,
             run_id,
+            on_event,
             {
                 "type": event_type,
                 "step": step_name,
@@ -485,6 +549,23 @@ def _emit_validation_events(
                 "summary": result.summary,
             },
         )
+
+
+# ---------------------------------------------------------------------------
+# Internal: event emission helper
+# ---------------------------------------------------------------------------
+
+
+def _emit_event(
+    paths: StoragePaths,
+    run_id: str,
+    on_event: Callable[[dict[str, Any]], None] | None,
+    event: dict[str, Any],
+) -> None:
+    """Persist *event* to the JSONL stream and invoke *on_event* if provided."""
+    append_event(paths, run_id, event)
+    if on_event is not None:
+        on_event(event)
 
 
 # ---------------------------------------------------------------------------

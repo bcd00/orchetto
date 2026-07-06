@@ -31,6 +31,7 @@ import os
 import signal
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,7 @@ class BashStepExecutor(StepExecutor):
         stream_to_console: bool = True,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> ExecutorResult:
         """Execute a Bash step in a subprocess.
 
@@ -78,6 +80,8 @@ class BashStepExecutor(StepExecutor):
             stream_to_console: If ``True``, echo output to the console.
             env: Additional env vars merged on top of the base environment.
             timeout: Optional timeout in seconds.
+            on_event: Optional callback for each stdout/stderr line.
+                When provided, direct console printing is suppressed.
 
         Returns:
             An :class:`ExecutorResult`.
@@ -163,6 +167,7 @@ class BashStepExecutor(StepExecutor):
             stdout_thread = threading.Thread(
                 target=capture_stream,
                 args=(proc.stdout, log_fh, stream_to_console, prefix, stdout_lines, log_lock),
+                kwargs={"on_event": on_event, "step_name": ctx.step_name},
             )
             stderr_thread = threading.Thread(
                 target=capture_stream,
@@ -175,6 +180,7 @@ class BashStepExecutor(StepExecutor):
                     log_lock,
                     "STDERR",
                 ),
+                kwargs={"on_event": on_event, "step_name": ctx.step_name},
             )
             try:
                 stdout_thread.start()

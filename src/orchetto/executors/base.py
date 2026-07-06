@@ -18,6 +18,7 @@ the executor focuses on process management and output streaming.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -81,6 +82,7 @@ class StepExecutor(ABC):
         stream_to_console: bool = True,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> ExecutorResult:
         """Execute *step* in an isolated subprocess.
 
@@ -96,6 +98,10 @@ class StepExecutor(ABC):
             timeout: Optional timeout in seconds.  If the subprocess
                 does not finish within this duration, it is killed and
                 the step is marked as failed.
+            on_event: Optional callback invoked for each stdout/stderr
+                line event.  When provided, the callback handles console
+                rendering and event persistence; direct console printing
+                is suppressed.
 
         Returns:
             An :class:`ExecutorResult` describing the outcome.

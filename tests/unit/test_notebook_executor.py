@@ -496,7 +496,7 @@ def test_execute_plan_single_notebook_step(
     types = [e["type"] for e in events]
     assert "step_started" in types
     assert "step_finished" in types
-    assert "stdout_line" in types
+    assert "step_stdout" in types
 
     # The executed notebook should be saved.
     import hashlib
@@ -606,7 +606,7 @@ def test_execute_plan_notebook_failure_stops(
 
     # The failing cell's traceback should be in the event stream.
     events = read_events(paths, run_id)
-    stderr_events = [e for e in events if e["type"] == "stderr_line"]
+    stderr_events = [e for e in events if e["type"] == "step_stderr"]
     assert any("ValueError" in e["line"] for e in stderr_events)
 
 
@@ -655,7 +655,7 @@ def test_execute_plan_notebook_with_external_input(
 
     assert record.status == "success"
     events = read_events(paths, run_id)
-    stdout_events = [e for e in events if e["type"] == "stdout_line"]
+    stdout_events = [e for e in events if e["type"] == "step_stdout"]
     assert any("77" in e["line"] for e in stdout_events)
 
 

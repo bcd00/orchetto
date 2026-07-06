@@ -430,7 +430,7 @@ def test_execute_plan_single_bash_step(
     types = [e["type"] for e in events]
     assert "step_started" in types
     assert "step_finished" in types
-    assert "stdout_line" in types
+    assert "step_stdout" in types
 
 
 def test_execute_plan_bash_produces_artefact(
@@ -546,7 +546,7 @@ def test_execute_plan_bash_with_external_input(
 
     assert record.status == "success"
     events = read_events(paths, run_id)
-    stdout_events = [e for e in events if e["type"] == "stdout_line"]
+    stdout_events = [e for e in events if e["type"] == "step_stdout"]
     assert any('"value": 77' in e["line"] for e in stdout_events)
 
 

@@ -812,7 +812,8 @@ def test_engine_step_output_validation_with_failing_validator(
     events = read_events(paths, run_id)
     types = [e["type"] for e in events]
     assert "validation_failed" in types
-    assert "step_finished" in types  # step executed successfully first
+    assert "step_failed" in types  # validation failure marks the step as failed
+    assert "step_finished" not in types  # step_finished only emitted after validation passes
 
 
 def test_engine_step_output_validation_pass(
