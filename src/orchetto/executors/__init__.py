@@ -1,9 +1,8 @@
 """Step executors – run step sources in isolated subprocesses.
 
-This package implements Phase 11 of the plan.  Each executor knows how
-to run a specific step *kind* (Python, Bash, …) in an isolated
-subprocess, capturing stdout/stderr and streaming it to the console
-and a per-step log file.
+Each executor knows how to run a specific step *kind* (Python, Bash,
+Notebook, …) in an isolated subprocess or kernel, capturing stdout/stderr
+and streaming it to the console and a per-step log file.
 
 Public API:
 
@@ -11,6 +10,9 @@ Public API:
 * :class:`StepExecutor` – abstract base class / protocol for executors.
 * :class:`PythonStepExecutor` – executes ``python`` steps with
   ``source`` mode.
+* :class:`BashStepExecutor` – executes ``bash`` steps.
+* :class:`NotebookStepExecutor` – executes ``notebook`` steps
+  (``.ipynb`` and Jupytext text formats) in a fresh kernel.
 """
 
 from __future__ import annotations

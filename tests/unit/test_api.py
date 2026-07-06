@@ -138,6 +138,11 @@ def test_notebook_validates() -> None:
     validate_step_def(s)
 
 
+def test_notebook_py_source_validates() -> None:
+    s = notebook("nb", "nb.py")
+    validate_step_def(s)
+
+
 # ---------------------------------------------------------------------------
 # python_step()
 # ---------------------------------------------------------------------------

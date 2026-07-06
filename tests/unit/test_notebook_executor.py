@@ -371,6 +371,51 @@ def test_notebook_executor_no_source_raises(
         executor.execute(step, ctx, log_file=log_file, stream_to_console=False)
 
 
+def test_notebook_executor_py_source_via_jupytext(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A .py text notebook is converted via Jupytext and executed."""
+    pytest.importorskip("jupytext")
+    py_path = tmp_path / "notebooks" / "text_nb.py"
+    py_path.parent.mkdir(exist_ok=True)
+    py_path.write_text('# %%\nprint("hello from text notebook")\n')
+    step = StepDef(name="step_a", kind="notebook", source=str(py_path))
+    ctx = _make_step_context(paths, run_id, step_name="step_a")
+    write_step_context(paths, ctx)
+
+    log_file = paths.logs_dir(run_id) / "step_a.log"
+    executor = NotebookStepExecutor()
+    result = executor.execute(step, ctx, log_file=log_file, stream_to_console=False)
+
+    assert result.success is True
+    assert "hello from text notebook" in result.stdout
+    # The executed notebook should still be saved as .ipynb.
+    executed_path = result.extra.get("executed_notebook")
+    assert executed_path is not None
+    assert Path(executed_path).exists()
+
+
+def test_notebook_executor_unsupported_extension_raises(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A non-notebook, non-Jupytext format is rejected with a clear error."""
+    pytest.importorskip("jupytext")
+    bad_path = tmp_path / "data.json"
+    bad_path.write_text("{}")
+    step = StepDef(name="step_a", kind="notebook", source=str(bad_path))
+    ctx = _make_step_context(paths, run_id, step_name="step_a")
+    write_step_context(paths, ctx)
+
+    log_file = paths.logs_dir(run_id) / "step_a.log"
+    executor = NotebookStepExecutor()
+    with pytest.raises(ExecutionError, match="Failed to read text notebook"):
+        executor.execute(step, ctx, log_file=log_file, stream_to_console=False)
+
+
 # ---------------------------------------------------------------------------
 # get_executor
 # ---------------------------------------------------------------------------

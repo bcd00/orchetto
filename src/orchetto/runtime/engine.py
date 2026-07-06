@@ -350,6 +350,10 @@ def _execute_single_step(
     log_file = paths.logs_dir(run_id) / f"{normalize_asset_name(step.name)}_{name_hash}.log"
 
     # Get executor and execute.
+    # NOTE: env and timeout are not forwarded to executor.execute() in this
+    # MVP.  They default to None for all executor types.  Wiring them through
+    # from the engine is deferred to a later phase (e.g. per-step timeout
+    # configuration, env injection from pipeline settings).
     try:
         executor = get_executor(step)
         result: ExecutorResult = executor.execute(

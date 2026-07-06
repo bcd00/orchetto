@@ -92,6 +92,22 @@ def test_notebook_with_source_valid() -> None:
     validate_step_def(s)
 
 
+def test_notebook_with_py_source_valid() -> None:
+    s = StepDef(name="nb", kind=STEP_NOTEBOOK, source="nb.py")
+    validate_step_def(s)
+
+
+def test_notebook_with_md_source_valid() -> None:
+    s = StepDef(name="nb", kind=STEP_NOTEBOOK, source="nb.md")
+    validate_step_def(s)
+
+
+def test_notebook_with_unsupported_extension_rejected() -> None:
+    s = StepDef(name="nb", kind=STEP_NOTEBOOK, source="nb.json")
+    with pytest.raises(DefinitionError, match="must be a notebook file"):
+        validate_step_def(s)
+
+
 # ---------------------------------------------------------------------------
 # Validation: python
 # ---------------------------------------------------------------------------

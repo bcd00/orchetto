@@ -237,9 +237,16 @@ def notebook(
 ) -> StepDef:
     """Declare a notebook step.
 
+    Notebook sources can be ``.ipynb`` files (read via nbformat) or
+    Jupytext text formats (``.py``, ``.md``, ``.Rmd``, ``.R``, ``.jl``,
+    ``.qmd``) which are converted to notebook form at execution time.
+    The ``kind="notebook"`` declaration disambiguates intent — no magic
+    detection based on file content.
+
     Args:
         name: Unique step name.
-        source: Path to the notebook source file (``.ipynb``).
+        source: Path to the notebook source file (``.ipynb`` or a
+            Jupytext text format).
 
     Returns:
         A frozen :class:`~orchetto.model.defs.StepDef` with ``kind="notebook"``.

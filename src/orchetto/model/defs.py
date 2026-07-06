@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from orchetto.errors import DefinitionError, GraphError
@@ -38,6 +39,11 @@ STEP_SQL = "sql"
 STEP_BASH = "bash"
 
 _KNOWN_STEP_KINDS = frozenset({STEP_NOTEBOOK, STEP_PYTHON, STEP_SQL, STEP_BASH})
+
+# File extensions accepted for notebook step sources.  ``.ipynb`` is read
+# directly by nbformat; the rest are text-notebook formats converted to
+# notebook form by Jupytext at execution time.
+_NOTEBOOK_SOURCE_EXTENSIONS = frozenset({".ipynb", ".py", ".md", ".Rmd", ".R", ".jl", ".qmd"})
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +111,11 @@ class StepDef:
     Attributes:
         name: Unique step name within a pipeline.
         kind: One of ``"notebook"``, ``"python"``, ``"sql"``, ``"bash"``.
-        source: Path to a source file (notebook, script, SQL file, bash file).
+        source: Path to a source file.  For ``notebook`` steps this can be
+            a ``.ipynb`` file or a Jupytext text format (``.py``, ``.md``,
+            ``.R``, ``.Rmd``, ``.jl``, ``.qmd``); for ``python`` steps a
+            ``.py`` file; for ``sql`` steps a ``.sql`` file; for ``bash``
+            steps a ``.sh`` file.
         callable: Dotted callable reference for ``python`` steps.
         command: Inline bash command string.
         connection: Connection string for ``sql`` steps.
@@ -209,6 +219,14 @@ def validate_step_def(step: StepDef) -> None:
     if step.kind == STEP_NOTEBOOK:
         if not step.source:
             raise DefinitionError(f"Step {step.name!r} of kind 'notebook' requires 'source'.")
+        ext = Path(step.source).suffix
+        if ext not in _NOTEBOOK_SOURCE_EXTENSIONS:
+            raise DefinitionError(
+                f"Step {step.name!r} of kind 'notebook' source must be a notebook file "
+                f"(.ipynb or a Jupytext text format: "
+                f"{', '.join(sorted(e for e in _NOTEBOOK_SOURCE_EXTENSIONS if e != '.ipynb'))}). "
+                f"Got {step.source!r}."
+            )
 
     elif step.kind == STEP_PYTHON:
         if bool(step.source) == bool(step.callable):

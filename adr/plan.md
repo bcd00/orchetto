@@ -759,6 +759,23 @@ Acceptance criteria:
 - clear user behaviour for `.ipynb`
 - no ambiguous magic for `.py`
 
+Decision (implemented):
+- Notebook steps (`kind="notebook"`) accept `.ipynb` and Jupytext text
+  formats (`.py`, `.md`, `.Rmd`, `.R`, `.jl`, `.qmd`).
+- `.ipynb` files are read directly via `nbformat`; text formats are
+  converted to notebook form via `jupytext` at execution time.
+- `jupytext` is an optional dependency in the `notebook` extras group.
+  Users without it installed get a clear error pointing to `pip install
+  jupytext`.
+- The `kind="notebook"` declaration disambiguates intent — no magic
+  detection based on file content. A `.py` file with `kind="notebook"`
+  is treated as a text notebook; a `.py` file with `kind="python"` is
+  executed as a plain script.
+- `validate_step_def` rejects unsupported extensions (e.g. `.json`)
+  with a clear error listing accepted formats.
+- The executed notebook is always saved as `.ipynb` regardless of the
+  source format.
+
 XXI. Phase 18: CLI run command
 
 Goal:

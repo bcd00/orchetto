@@ -1,10 +1,13 @@
-"""Notebook step executor – execute ``.ipynb`` notebooks in a fresh kernel.
+"""Notebook step executor – execute notebooks in a fresh kernel.
 
-This executor implements Phase 16 of the plan.  Given a
+This executor implements Phase 16 (notebook execution) and Phase 17
+(notebook source formats) of the plan.  Given a
 :class:`~orchetto.model.defs.StepDef` with ``kind == "notebook"`` and a
-``source`` path to a ``.ipynb`` file, it:
+``source`` path, it:
 
-1. Loads the notebook source via :mod:`nbformat`.
+1. Loads the notebook source.  ``.ipynb`` files are read directly via
+   :mod:`nbformat`; text formats (``.py``, ``.md``, ``.Rmd``, ``.R``,
+   ``.jl``, ``.qmd``) are converted to notebook form via :mod:`jupytext`.
 2. Injects a runtime initialization cell that imports the orchetto
    runtime API (``load``, ``save``, ``input_path``, ``output_path``,
    ``ctx``).
@@ -40,7 +43,13 @@ _INIT_CELL_SOURCE = "from orchetto.runtime_api import ctx, load, save, input_pat
 
 
 class NotebookStepExecutor(StepExecutor):
-    """Execute notebook steps (``.ipynb``) in a fresh kernel via nbclient.
+    """Execute notebook steps in a fresh kernel via nbclient.
+
+    Supports both ``.ipynb`` files (read via :mod:`nbformat`) and
+    Jupytext text formats (``.py``, ``.md``, ``.Rmd``, ``.R``, ``.jl``,
+    ``.qmd``) which are converted to notebook form at execution time.
+    The ``kind="notebook"`` declaration on the step disambiguates intent
+    — there is no magic detection based on file content.
 
     The kernel is started with the ``ORCHETTO_*`` environment variables
     set, so :mod:`orchetto.runtime_api` resolves the step context
@@ -77,8 +86,9 @@ class NotebookStepExecutor(StepExecutor):
 
         Raises:
             ExecutionError: If the step is not a notebook step, the
-                source file does not exist, or nbclient/nbformat are not
-                installed.
+                source file does not exist, the source extension is not
+                a supported notebook format, or nbclient/nbformat (and
+                jupytext for text formats) are not installed.
         """
         from orchetto.model.defs import STEP_NOTEBOOK
 
@@ -115,11 +125,27 @@ class NotebookStepExecutor(StepExecutor):
                 f"Notebook step {step.name!r} source file does not exist: {source_path}"
             )
 
-        # Load the notebook.
-        try:
-            nb = nbformat.read(source_path, as_version=4)
-        except Exception as exc:
-            raise ExecutionError(f"Failed to read notebook {source_path}: {exc}") from exc
+        # Load the notebook.  ``.ipynb`` files are read directly by
+        # nbformat; text formats (``.py``, ``.md``, etc.) are converted
+        # to notebook form by Jupytext.
+        suffix = source_path.suffix
+        if suffix == ".ipynb":
+            try:
+                nb = nbformat.read(source_path, as_version=4)
+            except Exception as exc:
+                raise ExecutionError(f"Failed to read notebook {source_path}: {exc}") from exc
+        else:
+            try:
+                import jupytext
+            except ImportError:
+                raise ExecutionError(
+                    "jupytext is required to execute text-notebook formats "
+                    f"({suffix}). Install with: pip install jupytext"
+                ) from None
+            try:
+                nb = jupytext.read(source_path)
+            except Exception as exc:
+                raise ExecutionError(f"Failed to read text notebook {source_path}: {exc}") from exc
 
         # Inject the runtime initialization cell at the beginning.
         init_cell = nbformat.v4.new_code_cell(source=_INIT_CELL_SOURCE)
@@ -197,7 +223,7 @@ class NotebookStepExecutor(StepExecutor):
             # -- create client and execute --------------------------------
             client = NotebookClient(
                 nb,
-                timeout=timeout if timeout is not None else None,
+                timeout=timeout,
                 kernel_name=kernel_name,
                 allow_errors=False,
             )
@@ -212,8 +238,12 @@ class NotebookStepExecutor(StepExecutor):
                 client.execute(env=step_env, cwd=str(workspace_root))
             except Exception as exc:
                 # Save partial notebook (cells up to and including the
-                # failing one have their outputs populated).
-                nbformat.write(nb, str(executed_path))
+                # failing one have their outputs populated).  Best-effort:
+                # don't let a write failure mask the original error.
+                try:
+                    nbformat.write(nb, str(executed_path))
+                except Exception:
+                    pass
                 msg = _extract_error_message(exc)
                 log_fh.write(f"=== Error: {msg} ===\n")
                 return ExecutorResult(
