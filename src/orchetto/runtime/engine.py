@@ -19,6 +19,7 @@ For MVP, execution stops on the first failing step.
 from __future__ import annotations
 
 import hashlib
+import threading
 from pathlib import Path
 
 from orchetto.errors import ExecutionError, StorageError
@@ -51,17 +52,20 @@ STEP_SKIPPED = "skipped"
 # ---------------------------------------------------------------------------
 
 _default_executors: dict[str, StepExecutor] = {}
+_default_executors_lock = threading.Lock()
 
 
 def _ensure_default_executors() -> dict[str, StepExecutor]:
     """Lazily build the default executor map (one instance per kind)."""
     if not _default_executors:
-        from orchetto.executors.bash import BashStepExecutor
-        from orchetto.executors.python_step import PythonStepExecutor
-        from orchetto.model.defs import STEP_BASH, STEP_PYTHON
+        with _default_executors_lock:
+            if not _default_executors:
+                from orchetto.executors.bash import BashStepExecutor
+                from orchetto.executors.python_step import PythonStepExecutor
+                from orchetto.model.defs import STEP_BASH, STEP_PYTHON
 
-        _default_executors[STEP_PYTHON] = PythonStepExecutor()
-        _default_executors[STEP_BASH] = BashStepExecutor()
+                _default_executors[STEP_PYTHON] = PythonStepExecutor()
+                _default_executors[STEP_BASH] = BashStepExecutor()
     return _default_executors
 
 
@@ -154,6 +158,15 @@ def execute_plan(
 
         step = step_map.get(planned_step.step_name)
         if step is None:
+            append_event(
+                paths,
+                run_id,
+                {
+                    "type": "step_started",
+                    "step": planned_step.step_name,
+                    "kind": "unknown",
+                },
+            )
             append_event(
                 paths,
                 run_id,

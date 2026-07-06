@@ -304,16 +304,19 @@ def save(
     try:
         register_artefact(paths, record)
     except Exception as exc:
-        # Registration failed — remove the data file to avoid orphaned partial writes.
+        # Registration failed — remove the data file and any metadata file
+        # to avoid orphaned partial writes or corrupt state where metadata
+        # references a non-existent data file.
         path.unlink(missing_ok=True)
+        paths.artefact_metadata_file(name, sc.run_id).unlink(missing_ok=True)
         raise ExecutionError(f"Failed to register artefact {name!r}: {exc}") from exc
     return path
 
 
-def _infer_format(value: Any, format: str | None) -> str:
+def _infer_format(value: Any, format_: str | None) -> str:
     """Determine the serialization format from *value* type or *format* hint."""
-    if format is not None:
-        return format.lower()
+    if format_ is not None:
+        return format_.lower()
     if _is_dataframe(value):
         return "parquet"
     if isinstance(value, (dict, list)):

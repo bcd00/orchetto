@@ -1,0 +1,220 @@
+"""Unit tests for Phase 13: execution engine.
+
+Covers the acceptance criteria:
+
+* end-to-end execution works for a pipeline with:
+  - external input
+  - Python step
+  - Bash step
+* run status is correct
+* failed step stops downstream execution
+"""
+
+from __future__ import annotations
+
+import json
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from orchetto.model.defs import ExternalAssetDef, PipelineDef, StepDef
+from orchetto.runtime.engine import execute_plan
+from orchetto.runtime.planner import plan_execution
+from orchetto.storage import StoragePaths, read_events, setup_storage
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> StoragePaths:
+    (tmp_path / "pyproject.toml").write_text("")
+    return setup_storage(tmp_path)
+
+
+@pytest.fixture
+def run_id(paths: StoragePaths) -> str:
+    from orchetto.runtime import create_run
+
+    ctx = create_run(paths, "test_pipeline")
+    return ctx.record.run_id
+
+
+def _write_source(tmp_path: Path, name: str, content: str) -> Path:
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    path = scripts / f"{name}.py"
+    path.write_text(textwrap.dedent(content))
+    return path
+
+
+def _build_graph(pipeline: PipelineDef):
+    from orchetto.graph.builder import build_graphs
+
+    step_graph, _ = build_graphs(pipeline)
+    return step_graph
+
+
+# ---------------------------------------------------------------------------
+# Combined pipeline: external input → Python step → Bash step
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_combined_external_python_bash(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """End-to-end: a pipeline with external input, a Python step, and a Bash step.
+
+    Pipeline:
+        raw.data (external) → python_step → x.transformed → bash_step → x.final
+    """
+    # Create the external file.
+    ext_file = tmp_path / "data.json"
+    ext_file.write_text(json.dumps({"value": 99}))
+
+    # Python step: reads external input via runtime API, saves transformed output.
+    py_src = _write_source(
+        tmp_path,
+        "transform",
+        """
+        import json
+        from orchetto.runtime_api import input_path, save
+
+        p = input_path("raw.data")
+        with open(p) as f:
+            data = json.load(f)
+
+        save("x.transformed", {"value": data["value"] * 2})
+        print("python step done")
+        """,
+    )
+
+    steps = (
+        StepDef(
+            name="python_step",
+            kind="python",
+            source=str(py_src),
+            inputs={"raw": "raw.data"},
+            outputs={"o": "x.transformed"},
+        ),
+        StepDef(
+            name="bash_step",
+            kind="bash",
+            command=(
+                'cat "$ORCHETTO_INPUT_T" > "$ORCHETTO_OUTPUT_O/data.json"'
+                ' && echo "bash step done"'
+            ),
+            inputs={"t": "x.transformed"},
+            outputs={"o": "x.final"},
+        ),
+    )
+    pipeline = PipelineDef(
+        name="combined",
+        steps=steps,
+        external_assets=(ExternalAssetDef(name="raw.data", uri="data.json"),),
+    )
+
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        targets=["bash_step"],
+    )
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    # Run status is correct.
+    assert record.status == "success"
+    assert record.steps.get("python_step") == "success"
+    assert record.steps.get("bash_step") == "success"
+
+    # Both artefacts should be registered.
+    assert "x.transformed" in record.produced_artifacts
+    assert "x.final" in record.produced_artifacts
+
+    # Verify the bash step read the Python step's output correctly.
+    final_data = paths.artefact_version_dir("x.final", run_id) / "data.json"
+    assert final_data.exists()
+    final = json.loads(final_data.read_text())
+    assert final == {"value": 198}
+
+    # Verify events.
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert types.count("step_started") == 2
+    assert types.count("step_finished") == 2
+    stdout_lines = [e["line"] for e in events if e["type"] == "stdout_line"]
+    assert any("python step done" in line for line in stdout_lines)
+    assert any("bash step done" in line for line in stdout_lines)
+
+
+# ---------------------------------------------------------------------------
+# Failed step stops downstream execution (mixed Python/Bash)
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_failure_stops_downstream_mixed(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A failing Python step stops a downstream Bash step from running."""
+    fail_src = _write_source(
+        tmp_path,
+        "fail",
+        """
+        import sys
+        print("failing now")
+        sys.exit(1)
+        """,
+    )
+
+    steps = (
+        StepDef(
+            name="fail",
+            kind="python",
+            source=str(fail_src),
+            outputs={"o": "x.fail"},
+        ),
+        StepDef(
+            name="after",
+            kind="bash",
+            command='echo "should not run"',
+            inputs={"i": "x.fail"},
+            outputs={"o": "x.after"},
+        ),
+    )
+    pipeline = PipelineDef(name="mixed_fail", steps=steps)
+
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        targets=["after"],
+    )
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "failed"
+    assert record.steps.get("fail") == "failed"
+    # Downstream bash step should not have been executed.
+    assert "after" not in record.steps
+
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert "step_failed" in types
+    assert types.count("step_started") == 1

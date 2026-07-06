@@ -184,14 +184,14 @@ class BashStepExecutor(StepExecutor):
                     returncode = proc.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     timed_out = True
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    os.killpg(proc.pid, signal.SIGKILL)
                     returncode = proc.wait()
 
                 stdout_thread.join()
                 stderr_thread.join()
             finally:
                 if proc.poll() is None:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
                 if stdout_thread.is_alive():
                     stdout_thread.join(timeout=5)
