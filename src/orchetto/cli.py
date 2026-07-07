@@ -16,6 +16,12 @@ Phase 18 implements the execution command:
 * ``orchetto run <target> --param key=value``
 * ``orchetto run <target> --module path``
 
+Phase 21 enhances the inspect commands:
+
+* ``orchetto inspect run <run_id>`` – step outcomes, produced artefacts, validations
+* ``orchetto inspect asset <asset_name>`` – versions, latest, validation history
+* ``orchetto runs`` – status, pipeline, created time, targets
+
 The ``--module`` option is global and must be supplied before the subcommand.
 It can also be passed per-command to ``run``.
 """
@@ -416,14 +422,17 @@ def list_runs() -> None:
         return
 
     entries = sorted(runs.values(), key=lambda r: r.get("created_at", ""), reverse=True)
-    typer.echo(f"{'RUN ID':<32} {'STATUS':<10} {'MODE':<10} {'TARGETS':<20} CREATED")
+    typer.echo(
+        f"{'RUN ID':<32} {'STATUS':<10} {'PIPELINE':<18} {'MODE':<10} {'TARGETS':<20} CREATED"
+    )
     for entry in entries:
         run_id = entry.get("run_id", "")
         status = entry.get("status", "")
+        pipeline = entry.get("pipeline_name", "")
         mode = entry.get("mode", "")
         targets = ", ".join(entry.get("targets", [])) or "(all)"
         created = entry.get("created_at", "")
-        typer.echo(f"{run_id:<32} {status:<10} {mode:<10} {targets:<20} {created}")
+        typer.echo(f"{run_id:<32} {status:<10} {pipeline:<18} {mode:<10} {targets:<20} {created}")
 
 
 @inspect_app.command("run")
@@ -431,7 +440,7 @@ def inspect_run(
     run_id: Annotated[str, typer.Argument(help="Run id to inspect.")],
 ) -> None:
     """Display details of a recorded run."""
-    from orchetto.errors import PipelineError
+    from orchetto.errors import PipelineError, StorageError
     from orchetto.storage import load_run_record, setup_storage
 
     try:
@@ -455,14 +464,37 @@ def inspect_run(
         typer.echo(f"  git:      {record.git_commit}")
     if record.params:
         typer.echo(f"  params:   {record.params}")
+
+    # Step outcomes with summary counts.
     if record.steps:
-        typer.echo("  steps:")
+        from collections import Counter
+
+        counts = Counter(record.steps.values())
+        summary_parts = [f"{v} {k}" for k, v in sorted(counts.items())]
+        typer.echo(f"  steps:    {', '.join(summary_parts)} ({len(record.steps)} total)")
+        typer.echo("  step outcomes:")
         for step_name, status in record.steps.items():
             typer.echo(f"    {step_name}: {status}")
+
+    # Produced artefacts with details.
     if record.produced_artifacts:
+        from orchetto.storage import load_artefact_record
+
         typer.echo("  artefacts:")
-        for art in record.produced_artifacts:
-            typer.echo(f"    {art}")
+        for asset_name in record.produced_artifacts:
+            try:
+                art = load_artefact_record(paths, asset_name, run_id)
+                typer.echo(f"    {asset_name}:")
+                typer.echo(f"      path:   {art.path}")
+                if art.format:
+                    typer.echo(f"      format: {art.format}")
+                if art.hash:
+                    typer.echo(f"      hash:   {art.hash}")
+                if art.size_bytes is not None:
+                    typer.echo(f"      size:   {art.size_bytes} bytes")
+                typer.echo(f"      step:   {art.producer_step}")
+            except StorageError:
+                typer.echo(f"    {asset_name}: (metadata unavailable)")
 
     # Show validation results if any exist.
     from orchetto.validation.core import load_validation_results, summarize_validations
@@ -497,24 +529,58 @@ def inspect_asset(
     # versions is sorted oldest-first, so the last entry is the latest.
     latest = versions[-1]
 
+    # Look up producer_step from the assets index for the header.
+    from orchetto.storage import load_assets_index
+
+    assets_index = load_assets_index(paths)
+    index_entry = assets_index.get("assets", {}).get(asset_name, {})
+    producer_step = index_entry.get("producer_step") or latest.producer_step
+
     typer.echo(f"Asset: {asset_name}")
-    typer.echo(f"  versions: {len(versions)}")
-    if latest:
-        typer.echo(f"  latest:   {latest.run_id}")
-        typer.echo(f"    produced by: {latest.producer_step}")
-        typer.echo(f"    format:      {latest.format or '(none)'}")
-        typer.echo(f"    path:        {latest.path}")
-        if latest.hash:
-            typer.echo(f"    hash:        {latest.hash}")
-        if latest.size_bytes is not None:
-            typer.echo(f"    size:        {latest.size_bytes} bytes")
-        typer.echo(f"    created:     {latest.created_at}")
+    typer.echo(f"  produced by: {producer_step}")
+    typer.echo(f"  versions:    {len(versions)}")
+    typer.echo(f"  latest:      {latest.run_id}")
+    typer.echo(f"    format:      {latest.format or '(none)'}")
+    typer.echo(f"    path:        {latest.path}")
+    if latest.hash:
+        typer.echo(f"    hash:        {latest.hash}")
+    if latest.size_bytes is not None:
+        typer.echo(f"    size:        {latest.size_bytes} bytes")
+    typer.echo(f"    created:     {latest.created_at}")
     typer.echo()
     typer.echo(f"{'RUN ID':<32} {'FORMAT':<10} {'CREATED':<24} HASH")
     for v in versions:
         fmt = v.format or "-"
         hash_val = v.hash or "-"
         typer.echo(f"{v.run_id:<32} {fmt:<10} {v.created_at:<24} {hash_val}")
+
+    # Validation history across versions.
+    from orchetto.model.validation import FAIL, PASS, WARN
+    from orchetto.validation.core import load_validation_results
+
+    typer.echo()
+    typer.echo("Validation history:")
+    has_any = False
+    for v in versions:
+        val_results = load_validation_results(paths, v.run_id)
+        asset_vals = [b for b in val_results if b.get("target_name") == asset_name]
+        if asset_vals:
+            has_any = True
+            for batch in asset_vals:
+                results = batch.get("results", [])
+                passed = sum(1 for r in results if r.get("status") == PASS)
+                failed = sum(1 for r in results if r.get("status") == FAIL)
+                warned = sum(1 for r in results if r.get("status") == WARN)
+                status_label = "PASS" if failed == 0 else "FAIL"
+                typer.echo(
+                    f"  {v.run_id}  [{status_label}]  "
+                    f"{passed} passed, {failed} failed, {warned} warned"
+                )
+                for r in results:
+                    icon = {PASS: "+", FAIL: "x", WARN: "!"}.get(r.get("status"), "?")
+                    typer.echo(f"    {icon} {r.get('validator_name', '?')}: {r.get('summary', '')}")
+    if not has_any:
+        typer.echo("  (no validation results recorded)")
 
 
 # ---------------------------------------------------------------------------

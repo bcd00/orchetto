@@ -548,3 +548,160 @@ def test_internal_run_id_child_mode(
     # PID file should not exist (child cleans up).
     pid_file = tmp_path / ".orchetto" / "pids" / f"{run_id}.pid"
     assert not pid_file.exists()
+
+
+# ---------------------------------------------------------------------------
+# Phase 21: inspect commands (enhanced)
+# ---------------------------------------------------------------------------
+
+
+def test_inspect_run_shows_artefact_details(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`inspect run` after execution shows artefact path, format, and producer step."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_id = [d for d in runs_dir.iterdir() if d.is_dir()][0].name
+
+    result = runner.invoke(app, ["inspect", "run", run_id])
+    assert result.exit_code == 0, result.output
+    assert run_id in result.output
+    assert "artefacts:" in result.output
+    assert "data.copied" in result.output
+    assert "path:" in result.output
+    assert "step:" in result.output
+    assert "copy" in result.output
+
+
+def test_inspect_run_shows_step_outcome_summary(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`inspect run` shows a step outcome summary with counts."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_id = [d for d in runs_dir.iterdir() if d.is_dir()][0].name
+
+    result = runner.invoke(app, ["inspect", "run", run_id])
+    assert result.exit_code == 0, result.output
+    assert "step outcomes:" in result.output
+    assert "1 success" in result.output
+
+
+def test_inspect_run_shows_validations(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`inspect run` shows validation results when present."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    from orchetto.model.validation import PASS, ValidationResult
+    from orchetto.runtime import create_run
+    from orchetto.storage import setup_storage
+    from orchetto.validation.core import ValidationBatch, persist_validation_results
+
+    paths = setup_storage()
+    run_ctx = create_run(paths, "test_pipeline", targets=["my_target"])
+    run_id = run_ctx.record.run_id
+
+    batch = ValidationBatch(
+        target_name="data.out",
+        target_path="/tmp/data.out",
+        source="my_step",
+        results=[ValidationResult(status=PASS, validator_name="non_empty", summary="ok")],
+    )
+    persist_validation_results(paths, run_id, batch)
+
+    result = runner.invoke(app, ["inspect", "run", run_id])
+    assert result.exit_code == 0, result.output
+    assert "validations:" in result.output
+    assert "non_empty" in result.output
+
+
+def test_inspect_asset_shows_versions_and_producer(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`inspect asset` shows producer step, version count, and version table."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, ["inspect", "asset", "data.copied"])
+    assert result.exit_code == 0, result.output
+    assert "Asset: data.copied" in result.output
+    assert "produced by:" in result.output
+    assert "copy" in result.output
+    assert "versions:" in result.output
+    assert "1" in result.output
+    assert "FORMAT" in result.output
+    assert "Validation history:" in result.output
+
+
+def test_inspect_asset_not_found(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`inspect asset` with an unknown asset exits non-zero."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["inspect", "asset", "nonexistent.asset"])
+    assert result.exit_code == 1
+    assert "No versions found" in result.output
+
+
+def test_inspect_asset_validation_history(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`inspect asset` shows validation history for versions that have results."""
+    # Run the pipeline to produce an artefact.
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_id = [d for d in runs_dir.iterdir() if d.is_dir()][0].name
+
+    # Manually persist a validation result for the produced asset.
+    from orchetto.model.validation import PASS, ValidationResult
+    from orchetto.storage import setup_storage
+    from orchetto.validation.core import ValidationBatch, persist_validation_results
+
+    paths = setup_storage()
+    batch = ValidationBatch(
+        target_name="data.copied",
+        target_path="/tmp/data.copied",
+        source="copy",
+        results=[ValidationResult(status=PASS, validator_name="non_empty", summary="ok")],
+    )
+    persist_validation_results(paths, run_id, batch)
+
+    result = runner.invoke(app, ["inspect", "asset", "data.copied"])
+    assert result.exit_code == 0, result.output
+    assert "Validation history:" in result.output
+    assert "non_empty" in result.output
+    assert "[PASS]" in result.output
+
+
+def test_runs_shows_pipeline_column(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto runs` includes a pipeline name column."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, ["runs"])
+    assert result.exit_code == 0, result.output
+    assert "PIPELINE" in result.output
+    assert "exec_pipeline" in result.output
+    assert "success" in result.output
+
+
+def test_runs_empty_message(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto runs` with no runs prints a friendly message."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["runs"])
+    assert result.exit_code == 0, result.output
+    assert "No runs recorded." in result.output

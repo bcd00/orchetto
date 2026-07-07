@@ -235,9 +235,8 @@ def test_inspect_asset_cli(
     result = runner.invoke(app, ["inspect", "asset", "customers.cleaned"])
     assert result.exit_code == 0, result.output
     assert "Asset: customers.cleaned" in result.output
-    assert "versions: 2" in result.output
-    assert "latest:" in result.output
-    assert "r2" in result.output
+    assert "versions:    2" in result.output
+    assert "latest:      r2" in result.output
     assert "r1" in result.output
 
 
@@ -299,7 +298,7 @@ def test_inspect_asset_latest_matches_last_table_row(
     result = runner.invoke(app, ["inspect", "asset", "a"])
     assert result.exit_code == 0, result.output
     # The latest block should show r2 (newer by created_at).
-    assert "latest:   r2" in result.output
+    assert "latest:      r2" in result.output
     # The version table should list r1 first, r2 last.
     # Table rows have run_id in the first column (left-aligned, 32 chars).
     lines = result.output.strip().split("\n")
