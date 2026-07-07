@@ -741,3 +741,190 @@ def test_runs_empty_message(
     result = runner.invoke(app, ["runs"])
     assert result.exit_code == 0, result.output
     assert "No runs recorded." in result.output
+
+
+# ---------------------------------------------------------------------------
+# Phase 28: clean cache, clean runs, doctor
+# ---------------------------------------------------------------------------
+
+
+def test_clean_cache_empty(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto clean cache` on an empty cache reports nothing to clean."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    # Set up storage so .orchetto/cache exists.
+    from orchetto.storage import setup_storage
+
+    setup_storage()
+    result = runner.invoke(app, ["clean", "cache"])
+    assert result.exit_code == 0, result.output
+    assert "Nothing to clean" in result.output
+
+
+def test_clean_cache_with_records(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto clean cache` removes cache records after a run."""
+    # Run a pipeline to generate cache records.
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    # Verify cache files exist.
+    cache_dir = tmp_path / ".orchetto" / "cache"
+    assert cache_dir.exists()
+    assert len(list(cache_dir.glob("*.json"))) > 0
+
+    # Clean cache.
+    result = runner.invoke(app, ["clean", "cache"])
+    assert result.exit_code == 0, result.output
+    assert "Cache cleared" in result.output
+    # Cache dir should be empty now.
+    assert len(list(cache_dir.glob("*.json"))) == 0
+
+
+def test_clean_cache_dry_run(runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path) -> None:
+    """`orchetto clean cache --dry-run` shows records but doesn't delete."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    cache_dir = tmp_path / ".orchetto" / "cache"
+    files_before = list(cache_dir.glob("*.json"))
+    assert len(files_before) > 0
+
+    result = runner.invoke(app, ["clean", "cache", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "dry-run" in result.output
+    # Files should still exist.
+    assert len(list(cache_dir.glob("*.json"))) == len(files_before)
+
+
+def test_clean_runs_removes_old_runs(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto clean runs` removes run directories."""
+    # Create two runs.
+    for _ in range(2):
+        result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+        assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_dirs = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(run_dirs) == 2
+
+    # Clean all runs.
+    result = runner.invoke(app, ["clean", "runs"])
+    assert result.exit_code == 0, result.output
+    assert "Removed" in result.output
+    remaining = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(remaining) == 0
+
+
+def test_clean_runs_keep_recent(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto clean runs --keep 1` preserves the most recent run."""
+    for _ in range(3):
+        result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+        assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    assert len([d for d in runs_dir.iterdir() if d.is_dir()]) == 3
+
+    result = runner.invoke(app, ["clean", "runs", "--keep", "1"])
+    assert result.exit_code == 0, result.output
+    remaining = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(remaining) == 1
+
+
+def test_clean_runs_dry_run(runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path) -> None:
+    """`orchetto clean runs --dry-run` shows runs but doesn't delete."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_dirs_before = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(run_dirs_before) == 1
+
+    result = runner.invoke(app, ["clean", "runs", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "dry-run" in result.output
+    # Run dir should still exist.
+    assert len([d for d in runs_dir.iterdir() if d.is_dir()]) == 1
+
+
+def test_clean_runs_no_runs(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto clean runs` with no runs reports nothing to clean."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    from orchetto.storage import setup_storage
+
+    setup_storage()
+    result = runner.invoke(app, ["clean", "runs"])
+    assert result.exit_code == 0, result.output
+    assert "Nothing to clean" in result.output
+
+
+def test_doctor_healthy_workspace(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto doctor` passes on a healthy workspace after a run."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0, result.output
+    assert "checks passed" in result.output
+    assert "All checks passed" in result.output
+
+
+def test_doctor_empty_workspace(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto doctor` on a fresh workspace passes (directories created by setup)."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0, result.output
+    assert "checks passed" in result.output
+
+
+def test_doctor_finds_orphaned_run_dir(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto doctor` detects orphaned run directories not in the index."""
+    # Run a pipeline.
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    # Create an orphaned run directory.
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    orphan = runs_dir / "orphan-run-20260101"
+    orphan.mkdir(parents=True, exist_ok=True)
+
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 1, result.output
+    assert "Orphaned run directory" in result.output
+    assert "orphan-run-20260101" in result.output
+
+
+def test_doctor_finds_stale_pid(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto doctor` detects stale PID files."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    from orchetto.storage import setup_storage
+
+    paths = setup_storage()
+    # Write a PID file pointing to a non-existent process.
+    pid_file = paths.pids_dir / "fake-run-20260101.pid"
+    pid_file.write_text("999999")
+
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 1, result.output
+    assert "Stale PID file" in result.output
+    assert "fake-run-20260101.pid" in result.output

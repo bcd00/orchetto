@@ -28,6 +28,7 @@ from orchetto.errors import ExecutionError, StorageError
 from orchetto.executors.base import ExecutorResult, StepExecutor
 from orchetto.model.defs import STEP_NOTEBOOK, ExternalAssetDef, PipelineDef, StepDef
 from orchetto.model.run import (
+    RUN_CANCELLED,
     RUN_FAILED,
     RUN_RUNNING,
     RUN_SUCCESS,
@@ -116,6 +117,7 @@ def execute_plan(
     stream_to_console: bool = True,
     paths: StoragePaths | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> RunRecord:
     """Execute an :class:`ExecutionPlan` and return the updated run record.
 
@@ -123,6 +125,11 @@ def execute_plan(
     it is loaded), iterates over the planned steps, and invokes the
     appropriate executor for each ``pending`` step.  Execution stops on
     the first failure (MVP behaviour).
+
+    If *cancel_check* is provided, it is called before each step.  When
+    it returns ``True``, execution stops and the run is marked as
+    ``cancelled``.  Logs and artefacts from already-completed steps are
+    preserved.
 
     Args:
         pipeline_def: The pipeline definition (used to look up step
@@ -136,6 +143,8 @@ def execute_plan(
             step lifecycle, stdout/stderr, validation, artefact registration).
             When provided, the callback handles console rendering and
             ``stream_to_console`` is ignored by executors.
+        cancel_check: Optional callable that returns ``True`` when the
+            run should be cancelled (e.g. via SIGINT/SIGTERM).
 
     Returns:
         The updated :class:`RunRecord`.
@@ -184,54 +193,30 @@ def execute_plan(
     external_defs: dict[str, ExternalAssetDef] = {a.name: a for a in pipeline_def.external_assets}
 
     # Execute each planned step.
-    for planned_step in plan.steps:
-        if planned_step.status == STATUS_CACHED:
-            # Cache hit: skip execution, record as cached, and reuse
-            # prior artefact version metadata.
-            step = step_map.get(planned_step.step_name)
-            if step is not None:
-                for asset_name in step.outputs.values():
-                    if asset_name not in record.produced_artifacts:
-                        record.produced_artifacts.append(asset_name)
-            record.steps[planned_step.step_name] = STEP_CACHED
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {"type": "step_cached", "step": planned_step.step_name},
-            )
-            continue
-
-        if planned_step.status == STATUS_BLOCKED:
-            # A required input artefact is unavailable (exclusive mode).
-            # Fail the run with a clear error rather than silently skipping.
-            record.steps[planned_step.step_name] = STEP_FAILED
-            record.status = RUN_FAILED
-            record.finished_at = utc_now_iso()
-            save_run_record(paths, record)
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {
-                    "type": "step_failed",
-                    "step": planned_step.step_name,
-                    "error": planned_step.reason,
-                },
-            )
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {"type": "run_finished", "run_id": run_id, "status": record.status},
-            )
-            return record
-
-        if planned_step.status != STATUS_PENDING:
-            # In changed_only mode, cache-hit steps are marked STATUS_SKIPPED
-            # with a reason starting "Cache hit".  Emit a step_cached event
-            # for observability parity with build mode.
-            if planned_step.reason.startswith("Cache hit"):
+    _finished = False
+    try:
+        for planned_step in plan.steps:
+            # Check for cancellation before each step.
+            if cancel_check is not None and cancel_check():
+                record.status = RUN_CANCELLED
+                record.finished_at = utc_now_iso()
+                save_run_record(paths, record)
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "run_finished", "run_id": run_id, "status": RUN_CANCELLED},
+                )
+                _finished = True
+                return record
+            if planned_step.status == STATUS_CACHED:
+                # Cache hit: skip execution, record as cached, and reuse
+                # prior artefact version metadata.
+                step = step_map.get(planned_step.step_name)
+                if step is not None:
+                    for asset_name in step.outputs.values():
+                        if asset_name not in record.produced_artifacts:
+                            record.produced_artifacts.append(asset_name)
                 record.steps[planned_step.step_name] = STEP_CACHED
                 _emit_event(
                     paths,
@@ -239,82 +224,149 @@ def execute_plan(
                     on_event,
                     {"type": "step_cached", "step": planned_step.step_name},
                 )
-            else:
-                record.steps[planned_step.step_name] = STEP_SKIPPED
-            continue
+                continue
 
-        step = step_map.get(planned_step.step_name)
-        if step is None:
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {"type": "step_started", "step": planned_step.step_name, "kind": "unknown"},
+            if planned_step.status == STATUS_BLOCKED:
+                # A required input artefact is unavailable (exclusive mode).
+                # Fail the run with a clear error rather than silently skipping.
+                record.steps[planned_step.step_name] = STEP_FAILED
+                record.status = RUN_FAILED
+                record.finished_at = utc_now_iso()
+                save_run_record(paths, record)
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {
+                        "type": "step_failed",
+                        "step": planned_step.step_name,
+                        "error": planned_step.reason,
+                    },
+                )
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "run_finished", "run_id": run_id, "status": record.status},
+                )
+                _finished = True
+                return record
+
+            if planned_step.status != STATUS_PENDING:
+                # In changed_only mode, cache-hit steps are marked STATUS_SKIPPED
+                # with a reason starting "Cache hit".  Emit a step_cached event
+                # for observability parity with build mode.
+                if planned_step.reason.startswith("Cache hit"):
+                    record.steps[planned_step.step_name] = STEP_CACHED
+                    _emit_event(
+                        paths,
+                        run_id,
+                        on_event,
+                        {"type": "step_cached", "step": planned_step.step_name},
+                    )
+                else:
+                    record.steps[planned_step.step_name] = STEP_SKIPPED
+                continue
+
+            step = step_map.get(planned_step.step_name)
+            if step is None:
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "step_started", "step": planned_step.step_name, "kind": "unknown"},
+                )
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {
+                        "type": "step_failed",
+                        "step": planned_step.step_name,
+                        "error": (
+                            f"Step {planned_step.step_name!r} not found in pipeline definition"
+                        ),
+                    },
+                )
+                record.steps[planned_step.step_name] = STEP_FAILED
+                record.status = RUN_FAILED
+                record.finished_at = utc_now_iso()
+                save_run_record(paths, record)
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "run_finished", "run_id": run_id, "status": record.status},
+                )
+                _finished = True
+                return record
+
+            success = _execute_single_step(
+                step=step,
+                run_id=run_id,
+                paths=paths,
+                external_map=external_map,
+                external_defs=external_defs,
+                stream_to_console=stream_to_console,
+                params=record.params,
+                on_event=on_event,
             )
+
+            if not success:
+                record.steps[step.name] = STEP_FAILED
+                record.status = RUN_FAILED
+                record.finished_at = utc_now_iso()
+                save_run_record(paths, record)
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "run_finished", "run_id": run_id, "status": record.status},
+                )
+                _finished = True
+                return record
+
+            record.steps[step.name] = STEP_SUCCESS
+            # Persist after each step so a crash doesn't lose completed steps.
+            _update_produced_artifacts(paths, record, step, run_id)
+            # Save cache record so future runs can skip this step.
+            _save_step_cache(paths, step, run_id, record.params, external_map)
+            save_run_record(paths, record)
+
+        # All steps succeeded.
+        record.status = RUN_SUCCESS
+        record.finished_at = utc_now_iso()
+        save_run_record(paths, record)
+        _emit_event(
+            paths,
+            run_id,
+            on_event,
+            {"type": "run_finished", "run_id": run_id, "status": record.status},
+        )
+        _finished = True
+        return record
+
+    except Exception as exc:
+        # Crash protection: mark the run as failed, persist the record
+        # with whatever step state was completed, and emit a terminal
+        # event so logs-follow terminates.  Logs and artefacts from
+        # already-completed steps are preserved on disk.
+        record.status = RUN_FAILED
+        record.finished_at = utc_now_iso()
+        save_run_record(paths, record)
+        if not _finished:
             _emit_event(
                 paths,
                 run_id,
                 on_event,
                 {
-                    "type": "step_failed",
-                    "step": planned_step.step_name,
-                    "error": f"Step {planned_step.step_name!r} not found in pipeline definition",
+                    "type": "run_finished",
+                    "run_id": run_id,
+                    "status": RUN_FAILED,
+                    "error": f"Unexpected error: {type(exc).__name__}: {exc}",
                 },
             )
-            record.steps[planned_step.step_name] = STEP_FAILED
-            record.status = RUN_FAILED
-            record.finished_at = utc_now_iso()
-            save_run_record(paths, record)
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {"type": "run_finished", "run_id": run_id, "status": record.status},
-            )
-            return record
-
-        success = _execute_single_step(
-            step=step,
-            run_id=run_id,
-            paths=paths,
-            external_map=external_map,
-            external_defs=external_defs,
-            stream_to_console=stream_to_console,
-            params=record.params,
-            on_event=on_event,
-        )
-
-        if not success:
-            record.steps[step.name] = STEP_FAILED
-            record.status = RUN_FAILED
-            record.finished_at = utc_now_iso()
-            save_run_record(paths, record)
-            _emit_event(
-                paths,
-                run_id,
-                on_event,
-                {"type": "run_finished", "run_id": run_id, "status": record.status},
-            )
-            return record
-
-        record.steps[step.name] = STEP_SUCCESS
-        # Persist after each step so a crash doesn't lose completed steps.
-        _update_produced_artifacts(paths, record, step, run_id)
-        # Save cache record so future runs can skip this step.
-        _save_step_cache(paths, step, run_id, record.params, external_map)
-        save_run_record(paths, record)
-
-    # All steps succeeded.
-    record.status = RUN_SUCCESS
-    record.finished_at = utc_now_iso()
-    save_run_record(paths, record)
-    _emit_event(
-        paths,
-        run_id,
-        on_event,
-        {"type": "run_finished", "run_id": run_id, "status": record.status},
-    )
-    return record
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -694,8 +746,10 @@ def _resolve_input_path(
     record = get_latest_artefact(paths, asset_name)
     if record is None:
         raise ExecutionError(
-            f"Input asset {asset_name!r} has no registered version; "
-            f"the producing step may not have been executed yet."
+            f"Input asset {asset_name!r} has no registered version. "
+            f"The producing step may not have been executed yet, "
+            f"or its artefact registration may have failed. "
+            f"Run the upstream step first or use --force to re-execute."
         )
     return record.path
 

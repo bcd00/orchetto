@@ -30,11 +30,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -67,6 +68,14 @@ diff_app = typer.Typer(
     add_completion=False,
 )
 app.add_typer(diff_app, name="diff")
+
+clean_app = typer.Typer(
+    name="clean",
+    help="Clean up cached state or old run directories.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(clean_app, name="clean")
 
 
 @app.callback()
@@ -127,6 +136,19 @@ def _parse_params(param_list: list[str] | None) -> dict[str, str]:
         key, value = item.split("=", 1)
         result[key.strip()] = value
     return result
+
+
+class _CancelEvent:
+    """Thread-safe cancellation flag for signal handling."""
+
+    def __init__(self) -> None:
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled
 
 
 # ---------------------------------------------------------------------------
@@ -297,14 +319,28 @@ def run(
                 run_id=run_id,
             )
 
-        record = execute_plan(
-            pipeline_def=pipeline,
-            plan=plan,
-            workspace_root=paths.workspace_root,
-            stream_to_console=True,
-            paths=paths,
-            on_event=ConsoleRenderer(),
-        )
+        # Set up signal handling for graceful cancellation.
+        cancel_event = _CancelEvent()
+
+        def _signal_handler(signum: int, frame: object) -> None:
+            cancel_event.cancel()
+
+        old_int = signal.signal(signal.SIGINT, _signal_handler)
+        old_term = signal.signal(signal.SIGTERM, _signal_handler)
+
+        try:
+            record = execute_plan(
+                pipeline_def=pipeline,
+                plan=plan,
+                workspace_root=paths.workspace_root,
+                stream_to_console=True,
+                paths=paths,
+                on_event=ConsoleRenderer(),
+                cancel_check=cancel_event.is_cancelled,
+            )
+        finally:
+            signal.signal(signal.SIGINT, old_int)
+            signal.signal(signal.SIGTERM, old_term)
 
         # Update runs index with final status.
         from orchetto.storage.indexes import update_runs_index
@@ -313,7 +349,7 @@ def run(
 
         _print_run_summary(paths, record)
 
-        if record.status == "failed":
+        if record.status in ("failed", "cancelled"):
             raise typer.Exit(code=1)
 
     except PipelineError as exc:
@@ -676,6 +712,244 @@ def diff_run(
 
     diff = diff_runs(paths, run_a, run_b, record_a, record_b)
     typer.echo(render_run_diff(diff))
+
+
+# ---------------------------------------------------------------------------
+# Phase 28: clean and doctor commands
+# ---------------------------------------------------------------------------
+
+
+@clean_app.command("cache")
+def clean_cache(
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show what would be removed without deleting."),
+    ] = False,
+) -> None:
+    """Remove all step cache records under .orchetto/cache/."""
+    import shutil
+
+    from orchetto.errors import PipelineError
+    from orchetto.storage import setup_storage
+
+    try:
+        paths = setup_storage()
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    cache_dir = paths.cache_dir
+    if not cache_dir.exists():
+        typer.echo("Cache directory does not exist. Nothing to clean.")
+        return
+
+    files = list(cache_dir.glob("*.json"))
+    if not files:
+        typer.echo("Cache is empty. Nothing to clean.")
+        return
+
+    total_size = sum(f.stat().st_size for f in files if f.exists())
+    typer.echo(f"Found {len(files)} cache record(s), {total_size} bytes.")
+
+    if dry_run:
+        typer.echo("(dry-run: no files removed)")
+        return
+
+    shutil.rmtree(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    typer.secho("Cache cleared.", fg=typer.colors.GREEN)
+
+
+@clean_app.command("runs")
+def clean_runs(
+    keep: Annotated[
+        int,
+        typer.Option("--keep", help="Keep the N most recent runs (default 0)."),
+    ] = 0,
+    status: Annotated[
+        str | None,
+        typer.Option("--status", help="Only remove runs matching this status."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show what would be removed without deleting."),
+    ] = False,
+) -> None:
+    """Remove old run directories under .orchetto/runs/."""
+    import shutil
+
+    from orchetto.errors import PipelineError
+    from orchetto.storage import load_runs_index, setup_storage
+
+    try:
+        paths = setup_storage()
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    runs_dir = paths.runs_dir
+    if not runs_dir.exists():
+        typer.echo("Runs directory does not exist. Nothing to clean.")
+        return
+
+    index = load_runs_index(paths)
+    runs = index.get("runs", {})
+    if not runs:
+        typer.echo("No runs recorded. Nothing to clean.")
+        return
+
+    entries = sorted(runs.values(), key=lambda r: r.get("created_at", ""), reverse=True)
+
+    to_keep: set[str] = set()
+    kept = 0
+    for entry in entries:
+        if kept < keep:
+            to_keep.add(entry.get("run_id", ""))
+            kept += 1
+
+    to_remove: list[dict[str, Any]] = []
+    for entry in entries:
+        run_id = entry.get("run_id", "")
+        if run_id in to_keep:
+            continue
+        if status is not None and entry.get("status") != status:
+            continue
+        to_remove.append(entry)
+
+    if not to_remove:
+        typer.echo("No runs match the removal criteria. Nothing to clean.")
+        return
+
+    typer.echo(f"Found {len(to_remove)} run(s) to remove:")
+    for entry in to_remove:
+        run_id = entry.get("run_id", "")
+        run_status = entry.get("status", "")
+        created = entry.get("created_at", "")
+        typer.echo(f"  {run_id:<32} {run_status:<10} {created}")
+
+    if dry_run:
+        typer.echo("(dry-run: no directories removed)")
+        return
+
+    # Update the runs index first (under lock), then delete directories.
+    # If the process is interrupted between these steps, the result is
+    # orphaned directories (detectable by `orchetto doctor` and safely
+    # re-cleanable), which is a better failure mode than dangling index
+    # references to deleted run directories.
+    from orchetto.storage.locking import index_lock
+    from orchetto.storage.runs import write_json_atomic
+
+    with index_lock(paths.runs_index_file):
+        index = load_runs_index(paths)
+        for entry in to_remove:
+            run_id = entry.get("run_id", "")
+            index.get("runs", {}).pop(run_id, None)
+        write_json_atomic(paths.runs_index_file, index)
+
+    for entry in to_remove:
+        run_id = entry.get("run_id", "")
+        run_dir = paths.run_dir(run_id)
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
+
+    typer.secho(f"Removed {len(to_remove)} run(s).", fg=typer.colors.GREEN)
+
+
+@app.command()
+def doctor() -> None:
+    """Check workspace health: storage layout, indexes, and orphaned artefacts."""
+    from orchetto.errors import PipelineError
+    from orchetto.storage import load_assets_index, load_runs_index, setup_storage
+
+    try:
+        paths = setup_storage()
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    issues: list[str] = []
+    checks_passed = 0
+
+    # Check 1: top-level directories exist.
+    expected_dirs = [
+        paths.runs_dir,
+        paths.artefacts_dir,
+        paths.cache_dir,
+        paths.indexes_dir,
+        paths.pids_dir,
+    ]
+    for d in expected_dirs:
+        if not d.exists():
+            issues.append(f"Missing directory: {d}")
+        else:
+            checks_passed += 1
+
+    # Check 2: runs index is readable and entries have run directories.
+    runs_index: dict[str, Any] = {"runs": {}}
+    try:
+        runs_index = load_runs_index(paths)
+        runs = runs_index.get("runs", {})
+        for run_id, _entry in runs.items():
+            run_dir = paths.run_dir(run_id)
+            if not run_dir.exists():
+                issues.append(f"Run index references missing run directory: {run_id}")
+            elif not paths.run_record_file(run_id).exists():
+                issues.append(f"Run directory missing run.json: {run_id}")
+        checks_passed += 1
+    except PipelineError as exc:
+        issues.append(f"Runs index unreadable: {exc}")
+
+    # Check 3: assets index is readable and version directories exist.
+    try:
+        assets_index = load_assets_index(paths)
+        assets = assets_index.get("assets", {})
+        for asset_name, entry in assets.items():
+            versions = entry.get("versions", [])
+            for v in versions:
+                run_id = v.get("run_id")
+                if run_id:
+                    metadata = paths.artefact_metadata_file(asset_name, run_id)
+                    if not metadata.exists():
+                        issues.append(
+                            f"Asset index references missing metadata: {asset_name} (run {run_id})"
+                        )
+        checks_passed += 1
+    except PipelineError as exc:
+        issues.append(f"Assets index unreadable: {exc}")
+
+    # Check 4: orphaned run directories (exist on disk but not in index).
+    if paths.runs_dir.exists():
+        indexed_runs = set(runs_index.get("runs", {}).keys())
+        on_disk_runs = {d.name for d in paths.runs_dir.iterdir() if d.is_dir()}
+        orphans = on_disk_runs - indexed_runs
+        for run_id in sorted(orphans):
+            issues.append(f"Orphaned run directory (not in index): {run_id}")
+        checks_passed += 1
+
+    # Check 5: orphaned PID files (process no longer alive).
+    # NOTE: _is_child_alive uses os.kill(pid, 0) which only checks whether
+    # *any* process with that PID exists, not specifically the original
+    # child.  If the child has exited and the OS has reused the PID for a
+    # different process, the PID file will not be reported as stale.  This
+    # is a known limitation of PID-based liveness checks in this MVP.
+    if paths.pids_dir.exists():
+        for pid_file in paths.pids_dir.glob("*.pid"):
+            if not _is_child_alive(pid_file):
+                issues.append(f"Stale PID file: {pid_file.name}")
+        checks_passed += 1
+
+    # Report.
+    typer.echo(f"orchetto doctor — workspace: {paths.workspace_root}")
+    typer.echo(f"  checks passed: {checks_passed}")
+    typer.echo(f"  issues found:  {len(issues)}")
+
+    if issues:
+        typer.echo()
+        for issue in issues:
+            typer.secho(f"  [!] {issue}", fg=typer.colors.YELLOW)
+        raise typer.Exit(code=1)
+    else:
+        typer.secho("  All checks passed.", fg=typer.colors.GREEN)
 
 
 # ---------------------------------------------------------------------------
