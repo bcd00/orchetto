@@ -37,6 +37,7 @@ _VALIDATE_OK = "\u2713"  # ✓
 _VALIDATE_FAIL = "\u2717"  # ✗
 _VALIDATE_WARN = "\u26a0"  # ⚠
 _ARTEFACT = "\u25c7"  # ◇
+_RENDER_FAIL = "\u2717"  # ✗
 
 
 class ConsoleRenderer:
@@ -178,6 +179,15 @@ class ConsoleRenderer:
             label += f"  -> {path}"
         self._emit(label, color=typer.colors.BLUE, err=True)
 
+    def _render_render_failed(self, event: dict[str, Any]) -> None:
+        step = event.get("step", "?")
+        fmt = event.get("format", "?")
+        error = event.get("error", "")
+        label = f"    {_RENDER_FAIL} [{step}] Render failed: {fmt}"
+        if error:
+            label += f": {error}"
+        self._emit(label, color=typer.colors.YELLOW, err=True)
+
 
 # Dispatch table mapping event types to renderer methods.
 _HANDLERS: dict[str, Any] = {
@@ -193,6 +203,7 @@ _HANDLERS: dict[str, Any] = {
     "validation_failed": ConsoleRenderer._render_validation_failed,
     "validation_warned": ConsoleRenderer._render_validation_warned,
     "artefact_registered": ConsoleRenderer._render_artefact_registered,
+    "render_failed": ConsoleRenderer._render_render_failed,
 }
 
 

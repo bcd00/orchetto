@@ -26,7 +26,7 @@ from typing import Any
 
 from orchetto.errors import ExecutionError, StorageError
 from orchetto.executors.base import ExecutorResult, StepExecutor
-from orchetto.model.defs import ExternalAssetDef, PipelineDef, StepDef
+from orchetto.model.defs import STEP_NOTEBOOK, ExternalAssetDef, PipelineDef, StepDef
 from orchetto.model.run import (
     RUN_FAILED,
     RUN_RUNNING,
@@ -553,6 +553,35 @@ def _execute_single_step(
                 )
                 return False
 
+        # Render notebook outputs if the step declares render formats.
+        # Rendering is decoupled from execution: failures emit a
+        # ``render_failed`` event but do not cause the step to fail.
+        if step.kind == STEP_NOTEBOOK and step.renders:
+            executed_nb = result.extra.get("executed_notebook")
+            if executed_nb:
+                from orchetto.executors.renders import render_notebook
+
+                render_notebook(
+                    paths,
+                    step.name,
+                    run_id,
+                    Path(executed_nb),
+                    step.renders,
+                    on_event=on_event,
+                )
+            else:
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {
+                        "type": "render_failed",
+                        "step": step.name,
+                        "format": ",".join(step.renders),
+                        "error": "executed notebook path missing from executor result",
+                    },
+                )
+
         # All validations passed — emit step_finished.
         _emit_event(
             paths,
@@ -693,6 +722,14 @@ def _update_produced_artifacts(
         metadata_file = paths.artefact_metadata_file(asset_name, run_id)
         if metadata_file.exists() and asset_name not in record.produced_artifacts:
             record.produced_artifacts.append(asset_name)
+
+    # Also track render artefacts (e.g. <step_name>.ipynb, <step_name>.html).
+    if step.renders:
+        for fmt in step.renders:
+            render_asset = f"{step.name}.{fmt}"
+            metadata_file = paths.artefact_metadata_file(render_asset, run_id)
+            if metadata_file.exists() and render_asset not in record.produced_artifacts:
+                record.produced_artifacts.append(render_asset)
 
 
 # ---------------------------------------------------------------------------
