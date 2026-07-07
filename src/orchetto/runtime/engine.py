@@ -9,7 +9,7 @@ iterates over the planned steps in order, and for each step:
    assets use the latest registered artefact path).
 4. Builds and serializes a :class:`~orchetto.runtime.context.StepContext`.
 5. Invokes the appropriate :class:`~orchetto.executors.base.StepExecutor`.
-6. Emits ``stdout_line`` / ``stderr_line`` events for captured output.
+6. Emits ``step_stdout`` / ``step_stderr`` events for captured output.
 7. Emits ``step_finished`` or ``step_failed`` events.
 8. Updates the :class:`~orchetto.model.run.RunRecord` step status.
 
@@ -381,7 +381,7 @@ def _execute_single_step(
     write_step_context(paths, ctx)
 
     # Determine log file path.  A short hash of the step name is
-    # appended to avoid collisions between steps whose names normalise
+    # appended to avoid collisions between steps whose names normalize
     # to the same filesystem component (e.g. ``step:a`` vs ``step_a``).
     name_hash = hashlib.sha256(step.name.encode()).hexdigest()[:8]
     log_file = paths.logs_dir(run_id) / f"{normalize_asset_name(step.name)}_{name_hash}.log"

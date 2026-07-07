@@ -22,6 +22,11 @@ It can also be passed per-command to ``run``.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -142,18 +147,24 @@ def run(
         list[str] | None,
         typer.Option("--param", "-p", help="Parameter override as key=value."),
     ] = None,
+    internal_run_id: Annotated[
+        str | None,
+        typer.Option("--internal-run-id", hidden=True),
+    ] = None,
 ) -> None:
     """Execute a pipeline target.
 
     Loads the pipeline, builds an execution plan, creates a run record,
     executes the plan, and prints a summary.
+
+    With --detach, spawns a background child process and returns immediately
+    with the run id.
     """
-    from orchetto.console import ConsoleRenderer
     from orchetto.errors import PipelineError
     from orchetto.graph import build_graphs
     from orchetto.model.defs import validate_pipeline_def
     from orchetto.model.run import MODE_BUILD, MODE_EXCLUSIVE
-    from orchetto.runtime import create_run, execute_plan, generate_run_id, plan_execution
+    from orchetto.runtime import generate_run_id, plan_execution
     from orchetto.storage import setup_storage
 
     # Use per-command --module if provided, otherwise fall back to global.
@@ -166,18 +177,17 @@ def run(
         )
         raise typer.Exit(code=2)
 
-    if detach:
-        typer.secho(
-            "Warning: --detach is not yet implemented; running in foreground.",
-            fg=typer.colors.YELLOW,
-        )
+    run_id = internal_run_id if internal_run_id is not None else generate_run_id()
+
+    # Set up storage early so the PID file can be cleaned up even if
+    # pipeline loading or validation fails before execution.
+    paths = setup_storage()
 
     try:
         pipeline = _load_pipeline(mod)
         validate_pipeline_def(pipeline)
         step_graph, _ = build_graphs(pipeline)
 
-        paths = setup_storage()
         mode = MODE_EXCLUSIVE if exclusively else MODE_BUILD
         targets = [target] if target else []
         parsed_params = _parse_params(params)
@@ -185,7 +195,6 @@ def run(
         # Build the plan before persisting a run record so that planning
         # failures (e.g. unknown target) don't leave a stale "pending"
         # record on disk.
-        run_id = generate_run_id()
         plan = plan_execution(
             step_graph,
             run_id=run_id,
@@ -193,14 +202,47 @@ def run(
             targets=targets,
         )
 
-        create_run(
-            paths,
-            pipeline.name,
-            mode=mode,
-            targets=targets,
-            params=parsed_params,
-            run_id=run_id,
-        )
+        if detach and internal_run_id is None:
+            # Parent (detach) mode: create run record, spawn child, exit.
+            from orchetto.runtime import create_run
+
+            create_run(
+                paths,
+                pipeline.name,
+                mode=mode,
+                targets=targets,
+                params=parsed_params,
+                run_id=run_id,
+            )
+            _spawn_detached_child(
+                paths=paths,
+                run_id=run_id,
+                target=target,
+                mod=mod,
+                exclusively=exclusively,
+                params_list=params,
+            )
+            typer.echo(f"Detached run started: {run_id}")
+            typer.echo(f"  status: orchetto status {run_id}")
+            typer.echo(f"  logs:   orchetto logs {run_id}")
+            return
+
+        # Foreground or child mode: execute the plan.
+        from orchetto.console import ConsoleRenderer
+        from orchetto.runtime import execute_plan
+
+        if internal_run_id is None:
+            # Foreground: create the run record.
+            from orchetto.runtime import create_run
+
+            create_run(
+                paths,
+                pipeline.name,
+                mode=mode,
+                targets=targets,
+                params=parsed_params,
+                run_id=run_id,
+            )
 
         record = execute_plan(
             pipeline_def=pipeline,
@@ -211,6 +253,11 @@ def run(
             on_event=ConsoleRenderer(),
         )
 
+        # Update runs index with final status.
+        from orchetto.storage.indexes import update_runs_index
+
+        update_runs_index(paths, record)
+
         _print_run_summary(paths, record)
 
         if record.status == "failed":
@@ -218,7 +265,82 @@ def run(
 
     except PipelineError as exc:
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        if internal_run_id is not None:
+            _mark_child_failed(paths, run_id, str(exc))
         raise typer.Exit(code=1) from exc
+    except Exception as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        if internal_run_id is not None:
+            _mark_child_failed(paths, run_id, str(exc))
+        raise
+    finally:
+        if internal_run_id is not None:
+            _cleanup_pid_file(paths, run_id)
+
+
+@app.command()
+def status(
+    run_id: Annotated[str, typer.Argument(help="Run id to check.")],
+) -> None:
+    """Print the status of a run."""
+    from orchetto.errors import PipelineError
+    from orchetto.storage import load_run_record, setup_storage
+
+    try:
+        paths = setup_storage()
+        record = load_run_record(paths, run_id)
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Run: {record.run_id}")
+    typer.echo(f"  status:   {record.status}")
+    typer.echo(f"  pipeline: {record.pipeline_name}")
+    typer.echo(f"  mode:     {record.mode}")
+    if record.targets:
+        typer.echo(f"  targets:  {', '.join(record.targets)}")
+    if record.created_at:
+        typer.echo(f"  created:  {record.created_at}")
+    if record.started_at:
+        typer.echo(f"  started:  {record.started_at}")
+    if record.finished_at:
+        typer.echo(f"  finished: {record.finished_at}")
+    if record.steps:
+        typer.echo("  steps:")
+        for step_name, step_status in record.steps.items():
+            typer.echo(f"    {step_name}: {step_status}")
+
+
+@app.command()
+def logs(
+    run_id: Annotated[str, typer.Argument(help="Run id whose logs to display.")],
+    follow: Annotated[
+        bool,
+        typer.Option("--follow", "-f", help="Follow log output as new events arrive."),
+    ] = False,
+) -> None:
+    """Display or follow the event log for a run."""
+    from orchetto.console import replay_events
+    from orchetto.errors import PipelineError
+    from orchetto.storage import read_events, setup_storage
+
+    try:
+        paths = setup_storage()
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    events_file = paths.events_file(run_id)
+    if not events_file.exists():
+        typer.secho(f"No logs found for run {run_id!r}.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+
+    if not follow:
+        events = read_events(paths, run_id)
+        replay_events(events)
+        return
+
+    _tail_events(events_file)
 
 
 @app.command()
@@ -468,6 +590,171 @@ def _print_asset_graph(pipeline_name: str, asset_graph: AssetGraph) -> None:
         typer.echo(f"  [{kind}] {name}")
         typer.echo(f"      produced by: {producer}")
         typer.echo(f"      consumed by: {consumers_str}")
+
+
+# ---------------------------------------------------------------------------
+# Detached mode helpers
+# ---------------------------------------------------------------------------
+
+
+def _spawn_detached_child(
+    *,
+    paths: StoragePaths,
+    run_id: str,
+    target: str,
+    mod: Path,
+    exclusively: bool,
+    params_list: list[str] | None,
+) -> None:
+    """Spawn a detached child process to execute the run in the background."""
+    cmd = [sys.executable, "-m", "orchetto", "run"]
+    if target:
+        cmd.append(target)
+    cmd.extend(["--module", str(mod), "--internal-run-id", run_id])
+    if exclusively:
+        cmd.append("--exclusively")
+    for p in params_list or []:
+        cmd.extend(["--param", p])
+
+    detached_log = paths.run_dir(run_id) / "detached.log"
+    detached_log.parent.mkdir(parents=True, exist_ok=True)
+    log_fh = open(detached_log, "w", encoding="utf-8")
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=log_fh,
+        stderr=log_fh,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        cwd=str(paths.workspace_root),
+    )
+    log_fh.close()
+
+    pid_file = paths.pid_file(run_id)
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(proc.pid))
+
+
+def _cleanup_pid_file(paths: StoragePaths, run_id: str) -> None:
+    """Remove the PID file for a completed child run."""
+    pid_file = paths.pid_file(run_id)
+    pid_file.unlink(missing_ok=True)
+
+
+def _mark_child_failed(paths: StoragePaths, run_id: str, error: str) -> None:
+    """Mark a run as failed when an error occurs in child mode before execution.
+
+    Updates the run record, runs index, and emits a ``run_finished`` event
+    to the JSONL event stream so that ``orchetto logs --follow`` terminates
+    and the error message is preserved.
+    """
+    from orchetto.model.run import RUN_FAILED
+    from orchetto.storage import load_run_record, save_run_record
+    from orchetto.storage.events import append_event
+    from orchetto.storage.indexes import update_runs_index
+    from orchetto.storage.paths import utc_now_iso
+
+    try:
+        record = load_run_record(paths, run_id)
+    except Exception:
+        return
+
+    record.status = RUN_FAILED
+    record.finished_at = utc_now_iso()
+    save_run_record(paths, record)
+    update_runs_index(paths, record)
+
+    append_event(
+        paths,
+        run_id,
+        {
+            "type": "run_finished",
+            "run_id": run_id,
+            "status": "failed",
+            "error": error,
+        },
+    )
+
+
+def _is_child_alive(pid_file: Path) -> bool:
+    """Check whether the detached child process is still running.
+
+    Returns ``False`` if the PID file does not exist (child has cleaned up)
+    or if the process is no longer alive (checked via ``os.kill(pid, 0)``).
+    """
+    if not pid_file.exists():
+        return False
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (ValueError, OSError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    return True
+
+
+def _tail_events(events_file: Path) -> None:
+    """Follow an events JSONL file, rendering new events as they arrive.
+
+    Terminates when a ``run_finished`` event is seen, or when the child
+    process is no longer alive (PID file gone or process dead).  This
+    prevents indefinite polling if the child crashes without emitting
+    a terminal event.
+    """
+    from orchetto.console import ConsoleRenderer
+
+    renderer = ConsoleRenderer()
+    events_file.parent.mkdir(parents=True, exist_ok=True)
+
+    while not events_file.exists():
+        time.sleep(0.1)
+
+    # Derive the PID file path from the events file location.
+    # events_file is .orchetto/runs/<run_id>/events.jsonl
+    # pid_file is .orchetto/pids/<run_id>.pid
+    run_id = events_file.parent.name
+    pid_file = events_file.parent.parent.parent / "pids" / f"{run_id}.pid"
+
+    finished = False
+    with open(events_file, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            renderer.render(event)
+            if event.get("type") == "run_finished":
+                finished = True
+
+        if finished:
+            return
+
+        try:
+            while not finished:
+                line = f.readline()
+                if not line:
+                    # No new data — check if the child process is still alive.
+                    if not _is_child_alive(pid_file):
+                        break
+                    time.sleep(0.1)
+                    continue
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                renderer.render(event)
+                if event.get("type") == "run_finished":
+                    finished = True
+        except KeyboardInterrupt:
+            pass
 
 
 def main() -> None:

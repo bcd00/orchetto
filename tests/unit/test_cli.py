@@ -355,3 +355,196 @@ def test_run_bad_module_exits_nonzero(
     result = runner.invoke(app, ["--module", str(tmp_path / "nope.py"), "run", "target"])
     assert result.exit_code == 1
     assert "Error" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Phase 20: detached mode, status, logs
+# ---------------------------------------------------------------------------
+
+
+def test_run_detach_starts_background_run(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """--detach spawns a child, writes a PID file, and returns immediately."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy", "--detach"])
+    assert result.exit_code == 0, result.output
+    assert "Detached run started:" in result.output
+
+    # Extract the run_id from the output.
+    run_id = result.output.strip().split("Detached run started:")[1].strip().split()[0]
+
+    # PID file should exist (at least briefly — the child may finish fast).
+    pid_file = tmp_path / ".orchetto" / "pids" / f"{run_id}.pid"
+    # The child process should have been spawned.  Wait for it to finish.
+    import time as _time
+
+    deadline = _time.time() + 10
+    while _time.time() < deadline:
+        # Wait for run.json to show a terminal status.
+        run_json = tmp_path / ".orchetto" / "runs" / run_id / "run.json"
+        if run_json.exists():
+            data = json.loads(run_json.read_text())
+            if data.get("status") in ("success", "failed"):
+                break
+        _time.sleep(0.2)
+
+    # Verify the run completed successfully.
+    run_json = tmp_path / ".orchetto" / "runs" / run_id / "run.json"
+    assert run_json.exists()
+    data = json.loads(run_json.read_text())
+    assert data["status"] == "success"
+
+    # PID file should be cleaned up after the child finishes.
+    assert not pid_file.exists()
+
+    # detached.log should exist.
+    detached_log = tmp_path / ".orchetto" / "runs" / run_id / "detached.log"
+    assert detached_log.exists()
+
+
+def test_run_detach_no_warning(runner: CliRunner, exec_pipeline_file: Path) -> None:
+    """--detach no longer prints the 'not yet implemented' warning."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy", "--detach"])
+    assert result.exit_code == 0, result.output
+    assert "not yet implemented" not in result.output
+
+
+def test_status_command_shows_run_info(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto status <run_id>` prints the run's status."""
+    # First, run a pipeline to create a run record.
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    # Find the run_id.
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_dirs = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(run_dirs) == 1
+    run_id = run_dirs[0].name
+
+    # Check status.
+    result = runner.invoke(app, ["status", run_id])
+    assert result.exit_code == 0, result.output
+    assert run_id in result.output
+    assert "status:" in result.output
+    assert "success" in result.output
+    assert "pipeline:" in result.output
+
+
+def test_status_command_not_found(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto status` with an unknown run_id exits non-zero."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["status", "nonexistent_run"])
+    assert result.exit_code == 1
+    assert "Error" in result.output
+
+
+def test_status_shows_running_state(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto status` reflects a running state from a manually created record."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    from orchetto.model.run import RUN_RUNNING
+    from orchetto.storage import save_run_record, setup_storage
+
+    paths = setup_storage()
+    from orchetto.runtime import create_run
+
+    run_ctx = create_run(paths, "test_pipeline", targets=["my_target"])
+    record = run_ctx.record
+    record.status = RUN_RUNNING
+    record.started_at = "2026-07-05T13-00-00.000000+00:00"
+    save_run_record(paths, record)
+
+    result = runner.invoke(app, ["status", record.run_id])
+    assert result.exit_code == 0, result.output
+    assert "running" in result.output
+    assert "my_target" in result.output
+
+
+def test_logs_command_replays_events(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """`orchetto logs <run_id>` replays the event stream."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_dirs = [d for d in runs_dir.iterdir() if d.is_dir()]
+    assert len(run_dirs) == 1
+    run_id = run_dirs[0].name
+
+    result = runner.invoke(app, ["logs", run_id])
+    assert result.exit_code == 0, result.output
+    # The replayed events should include step lifecycle events.
+    assert "Started" in result.output or "started" in result.output.lower()
+    assert "Finished" in result.output or "finished" in result.output.lower()
+
+
+def test_logs_command_not_found(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto logs` with an unknown run_id exits non-zero."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["logs", "nonexistent_run"])
+    assert result.exit_code == 1
+    assert "No logs found" in result.output
+
+
+def test_runs_index_updated_after_foreground_run(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """After a foreground run, the runs index reflects the final status."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    index_file = tmp_path / ".orchetto" / "indexes" / "runs.json"
+    assert index_file.exists()
+    index = json.loads(index_file.read_text())
+    runs = index.get("runs", {})
+    assert len(runs) == 1
+    entry = list(runs.values())[0]
+    assert entry["status"] == "success"
+
+
+def test_internal_run_id_child_mode(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """--internal-run-id executes as a child without creating a new run record."""
+    # First, create a run record manually.
+    from orchetto.runtime import create_run
+    from orchetto.storage import setup_storage
+
+    paths = setup_storage()
+    run_ctx = create_run(paths, "exec_pipeline", targets=["copy"])
+    run_id = run_ctx.record.run_id
+
+    # Now invoke the CLI in child mode with --internal-run-id.
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "copy",
+            "--module",
+            str(exec_pipeline_file),
+            "--internal-run-id",
+            run_id,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "success" in result.output
+
+    # The run record should be updated (not duplicated).
+    run_json = json.loads((tmp_path / ".orchetto" / "runs" / run_id / "run.json").read_text())
+    assert run_json["status"] == "success"
+
+    # PID file should not exist (child cleans up).
+    pid_file = tmp_path / ".orchetto" / "pids" / f"{run_id}.pid"
+    assert not pid_file.exists()
