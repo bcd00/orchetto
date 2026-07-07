@@ -13,6 +13,8 @@ Public API:
 * :class:`BashStepExecutor` – executes ``bash`` steps.
 * :class:`NotebookStepExecutor` – executes ``notebook`` steps
   (``.ipynb`` and Jupytext text formats) in a fresh kernel.
+* :class:`SqlStepExecutor` – executes ``sql`` steps against DuckDB or
+  SQLite.
 """
 
 from __future__ import annotations
@@ -21,11 +23,13 @@ from orchetto.executors.base import ExecutorResult, StepExecutor
 from orchetto.executors.bash import BashStepExecutor
 from orchetto.executors.notebook import NotebookStepExecutor
 from orchetto.executors.python_step import PythonStepExecutor
+from orchetto.executors.sql import SqlStepExecutor
 
 __all__ = [
     "BashStepExecutor",
     "ExecutorResult",
     "NotebookStepExecutor",
     "PythonStepExecutor",
+    "SqlStepExecutor",
     "StepExecutor",
 ]

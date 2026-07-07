@@ -33,6 +33,9 @@ notebook = [
     "ipykernel==7.3.0",
     "jupytext==1.17.2",
 ]
+sql = [
+    "duckdb==1.3.2",
+]
 
 [build-system]
 requires = ["hatchling"]

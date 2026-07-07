@@ -255,6 +255,41 @@ class TestComputeStepFingerprint:
         assert fp_no != fp_with
         assert fp_with != fp_diff
 
+    def test_different_connection_different_fingerprint(
+        self, paths: StoragePaths, tmp_path: Path
+    ) -> None:
+        """Regression test: changing the connection string invalidates the cache."""
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "query.sql").write_text("SELECT 1;")
+
+        step_conn1 = StepDef(
+            name="a",
+            kind="sql",
+            source="scripts/query.sql",
+            connection="sqlite:db1.db",
+        )
+        step_conn2 = StepDef(
+            name="a",
+            kind="sql",
+            source="scripts/query.sql",
+            connection="sqlite:db2.db",
+        )
+        step_no_conn = StepDef(
+            name="a",
+            kind="sql",
+            source="scripts/query.sql",
+        )
+
+        fp1 = compute_step_fingerprint(step_conn1, {}, paths, {})
+        fp2 = compute_step_fingerprint(step_conn2, {}, paths, {})
+        fp_none = compute_step_fingerprint(step_no_conn, {}, paths, {})
+        assert fp1 is not None
+        assert fp2 is not None
+        assert fp_none is not None
+        assert fp1 != fp2
+        assert fp1 != fp_none
+
 
 # ---------------------------------------------------------------------------
 # Cache record persistence

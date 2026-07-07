@@ -114,6 +114,8 @@ def compute_step_fingerprint(
     - validator hash (output validators declared by the step)
     - upstream artefact hashes (content hash from ``ArtefactRecord`` for
       produced assets, file content hash for external assets)
+    - connection string (for SQL steps, so changing the database
+      connection invalidates the cache)
 
     Args:
         step: The step definition.
@@ -134,7 +136,9 @@ def compute_step_fingerprint(
     upstream_hash = _compute_upstream_hash(step, paths, external_map)
     if upstream_hash is None:
         return None
-    combined = f"{source_hash}:{params_hash}:{validator_hash}:{upstream_hash}"
+    combined = (
+        f"{source_hash}:{params_hash}:{validator_hash}:{upstream_hash}:{step.connection or ''}"
+    )
     return hashlib.sha256(combined.encode()).hexdigest()
 
 

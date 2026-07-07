@@ -72,11 +72,13 @@ def _ensure_default_executors() -> dict[str, StepExecutor]:
                 from orchetto.executors.bash import BashStepExecutor
                 from orchetto.executors.notebook import NotebookStepExecutor
                 from orchetto.executors.python_step import PythonStepExecutor
-                from orchetto.model.defs import STEP_BASH, STEP_NOTEBOOK, STEP_PYTHON
+                from orchetto.executors.sql import SqlStepExecutor
+                from orchetto.model.defs import STEP_BASH, STEP_NOTEBOOK, STEP_PYTHON, STEP_SQL
 
                 _default_executors[STEP_PYTHON] = PythonStepExecutor()
                 _default_executors[STEP_BASH] = BashStepExecutor()
                 _default_executors[STEP_NOTEBOOK] = NotebookStepExecutor()
+                _default_executors[STEP_SQL] = SqlStepExecutor()
     return _default_executors
 
 

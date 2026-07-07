@@ -18,6 +18,7 @@ import pytest
 from orchetto.errors import ExecutionError
 from orchetto.executors.base import ExecutorResult, StepExecutor
 from orchetto.executors.python_step import PythonStepExecutor
+from orchetto.executors.sql import SqlStepExecutor
 from orchetto.model.defs import ExternalAssetDef, PipelineDef, StepDef
 from orchetto.runtime.context import (
     ORCHETTO_CONTEXT_PATH_ENV,
@@ -480,8 +481,14 @@ def test_get_executor_python() -> None:
     assert isinstance(executor, PythonStepExecutor)
 
 
+def test_get_executor_sql() -> None:
+    step = StepDef(name="s", kind="sql", source="s.sql", connection="sqlite:")
+    executor = get_executor(step)
+    assert isinstance(executor, SqlStepExecutor)
+
+
 def test_get_executor_unknown_kind_raises() -> None:
-    step = StepDef(name="s", kind="sql", source="s.sql", connection="conn")
+    step = StepDef(name="s", kind="cobol", source="s.cbl")
     with pytest.raises(ExecutionError, match="No executor"):
         get_executor(step)
 
