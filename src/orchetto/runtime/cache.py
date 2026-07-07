@@ -62,6 +62,7 @@ __all__ = [
     "compute_step_fingerprint",
     "load_cache_record",
     "make_cache_check",
+    "make_input_check",
     "save_cache_record",
 ]
 
@@ -374,6 +375,53 @@ def make_cache_check(
         return True
 
     return cache_check
+
+
+def make_input_check(
+    paths: StoragePaths,
+    pipeline_def: PipelineDef,
+) -> Callable[[str], bool]:
+    """Build an input-check callback for exclusive-mode planning.
+
+    The callback verifies that every declared input asset for a step
+    resolves to an existing version:
+
+    * **External assets** – the file at the asset's URI (resolved
+      relative to the workspace root) must exist on disk.
+    * **Produced assets** – a registered artefact version must exist
+      (via :func:`~orchetto.storage.artefacts.get_latest_artefact`).
+
+    Args:
+        paths: Storage paths for the workspace.
+        pipeline_def: The pipeline definition (used to look up step
+            definitions and external asset URIs).
+
+    Returns:
+        A callable ``(step_name) -> bool`` suitable as the
+        ``input_check`` parameter to :func:`plan_execution`.
+    """
+    step_map: dict[str, StepDef] = {s.name: s for s in pipeline_def.steps}
+    external_map: dict[str, str] = {a.name: a.uri for a in pipeline_def.external_assets}
+
+    def input_check(step_name: str) -> bool:
+        step = step_map.get(step_name)
+        if step is None:
+            return False
+
+        for _port, asset_name in step.inputs.items():
+            if asset_name in external_map:
+                p = Path(external_map[asset_name])
+                if not p.is_absolute():
+                    p = paths.workspace_root / p
+                if not p.exists():
+                    return False
+            else:
+                record = get_latest_artefact(paths, asset_name)
+                if record is None or not Path(record.path).exists():
+                    return False
+        return True
+
+    return input_check
 
 
 # ---------------------------------------------------------------------------

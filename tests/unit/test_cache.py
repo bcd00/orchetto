@@ -12,6 +12,7 @@ from orchetto.runtime.cache import (
     compute_step_fingerprint,
     load_cache_record,
     make_cache_check,
+    make_input_check,
     save_cache_record,
 )
 from orchetto.storage import StoragePaths, setup_storage
@@ -469,3 +470,96 @@ class TestMakeCacheCheck:
         check = make_cache_check(paths, pipeline, step_graph, {})
         assert check("a") is True
         assert check("b") is True
+
+
+# ---------------------------------------------------------------------------
+# make_input_check (Phase 24: exclusive mode input verification)
+# ---------------------------------------------------------------------------
+
+
+class TestMakeInputCheck:
+    def test_external_asset_missing_returns_false(
+        self, paths: StoragePaths, tmp_path: Path
+    ) -> None:
+        pipeline = _simple_pipeline(tmp_path)
+        check = make_input_check(paths, pipeline)
+        # raw.parquet does not exist
+        assert check("a") is False
+
+    def test_external_asset_present_returns_true(self, paths: StoragePaths, tmp_path: Path) -> None:
+        pipeline = _simple_pipeline(tmp_path)
+        (tmp_path / "raw.parquet").write_text("data")
+        check = make_input_check(paths, pipeline)
+        assert check("a") is True
+
+    def test_produced_asset_missing_returns_false(
+        self, paths: StoragePaths, tmp_path: Path
+    ) -> None:
+        pipeline = _simple_pipeline(tmp_path)
+        (tmp_path / "raw.parquet").write_text("data")
+        check = make_input_check(paths, pipeline)
+        # step b depends on x.a which has no registered version
+        assert check("b") is False
+
+    def test_produced_asset_present_returns_true(self, paths: StoragePaths, tmp_path: Path) -> None:
+        pipeline = _simple_pipeline(tmp_path)
+        (tmp_path / "raw.parquet").write_text("data")
+
+        from orchetto.model.artefact import ArtefactRecord
+        from orchetto.storage.artefacts import register_artefact
+
+        register_artefact(
+            paths,
+            ArtefactRecord(
+                asset_name="x.a",
+                run_id="run-prev",
+                producer_step="a",
+                path=str(tmp_path / "x.a.parquet"),
+                format="parquet",
+            ),
+        )
+        (tmp_path / "x.a.parquet").write_text("content")
+
+        check = make_input_check(paths, pipeline)
+        assert check("b") is True
+
+    def test_produced_asset_file_missing_returns_false(
+        self, paths: StoragePaths, tmp_path: Path
+    ) -> None:
+        """Registry record exists but the file was deleted — should block."""
+        pipeline = _simple_pipeline(tmp_path)
+        (tmp_path / "raw.parquet").write_text("data")
+
+        from orchetto.model.artefact import ArtefactRecord
+        from orchetto.storage.artefacts import register_artefact
+
+        register_artefact(
+            paths,
+            ArtefactRecord(
+                asset_name="x.a",
+                run_id="run-prev",
+                producer_step="a",
+                path=str(tmp_path / "x.a.parquet"),
+                format="parquet",
+            ),
+        )
+        # Deliberately do NOT create x.a.parquet on disk.
+
+        check = make_input_check(paths, pipeline)
+        assert check("b") is False
+
+    def test_step_with_no_inputs_returns_true(self, paths: StoragePaths, tmp_path: Path) -> None:
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "s.py").write_text("print('s')")
+        pipeline = PipelineDef(
+            name="no_inputs",
+            steps=(_step("s", outputs={"o": "x.s"}),),
+        )
+        check = make_input_check(paths, pipeline)
+        assert check("s") is True
+
+    def test_unknown_step_returns_false(self, paths: StoragePaths, tmp_path: Path) -> None:
+        pipeline = _simple_pipeline(tmp_path)
+        check = make_input_check(paths, pipeline)
+        assert check("nonexistent") is False

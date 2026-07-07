@@ -25,6 +25,7 @@ from orchetto.runtime.cache import (
     compute_step_fingerprint,
     load_cache_record,
     make_cache_check,
+    make_input_check,
     save_cache_record,
 )
 from orchetto.runtime.context import (
@@ -77,6 +78,7 @@ __all__ = [
     "load_step_context_from_env",
     "load_step_context_from_file",
     "make_cache_check",
+    "make_input_check",
     "plan_execution",
     "plan_from_dict",
     "plan_to_json",

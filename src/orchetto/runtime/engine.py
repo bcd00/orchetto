@@ -35,7 +35,7 @@ from orchetto.model.run import (
 )
 from orchetto.model.validation import FAIL, PASS, WARN
 from orchetto.runtime.context import StepContext, write_step_context
-from orchetto.runtime.planner import STATUS_CACHED, STATUS_PENDING, ExecutionPlan
+from orchetto.runtime.planner import STATUS_BLOCKED, STATUS_CACHED, STATUS_PENDING, ExecutionPlan
 from orchetto.storage.artefacts import create_artefact_version_dir, get_latest_artefact
 from orchetto.storage.events import append_event
 from orchetto.storage.paths import StoragePaths, normalize_asset_name, utc_now_iso
@@ -199,6 +199,31 @@ def execute_plan(
                 {"type": "step_cached", "step": planned_step.step_name},
             )
             continue
+
+        if planned_step.status == STATUS_BLOCKED:
+            # A required input artefact is unavailable (exclusive mode).
+            # Fail the run with a clear error rather than silently skipping.
+            record.steps[planned_step.step_name] = STEP_FAILED
+            record.status = RUN_FAILED
+            record.finished_at = utc_now_iso()
+            save_run_record(paths, record)
+            _emit_event(
+                paths,
+                run_id,
+                on_event,
+                {
+                    "type": "step_failed",
+                    "step": planned_step.step_name,
+                    "error": planned_step.reason,
+                },
+            )
+            _emit_event(
+                paths,
+                run_id,
+                on_event,
+                {"type": "run_finished", "run_id": run_id, "status": record.status},
+            )
+            return record
 
         if planned_step.status != STATUS_PENDING:
             # In changed_only mode, cache-hit steps are marked STATUS_SKIPPED

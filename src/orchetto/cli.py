@@ -177,7 +177,7 @@ def run(
     from orchetto.graph import build_graphs
     from orchetto.model.defs import validate_pipeline_def
     from orchetto.model.run import MODE_BUILD, MODE_CHANGED_ONLY, MODE_EXCLUSIVE, MODE_FORCE
-    from orchetto.runtime import generate_run_id, make_cache_check, plan_execution
+    from orchetto.runtime import generate_run_id, make_cache_check, make_input_check, plan_execution
     from orchetto.storage import setup_storage
 
     # Use per-command --module if provided, otherwise fall back to global.
@@ -227,6 +227,12 @@ def run(
                 parsed_params,
             )
 
+        # In exclusive mode, build an input-check callback that verifies
+        # all declared input assets resolve to existing versions.
+        input_check = None
+        if mode == MODE_EXCLUSIVE:
+            input_check = make_input_check(paths, pipeline)
+
         # Build the plan before persisting a run record so that planning
         # failures (e.g. unknown target) don't leave a stale "pending"
         # record on disk.
@@ -236,6 +242,7 @@ def run(
             mode=mode,
             targets=targets,
             cache_check=cache_check,
+            input_check=input_check,
         )
 
         if detach and internal_run_id is None:

@@ -20,7 +20,7 @@ import pytest
 
 from orchetto.model.defs import ExternalAssetDef, PipelineDef, StepDef
 from orchetto.runtime.engine import execute_plan
-from orchetto.runtime.planner import plan_execution
+from orchetto.runtime.planner import STATUS_BLOCKED, plan_execution
 from orchetto.storage import StoragePaths, read_events, setup_storage
 
 # ---------------------------------------------------------------------------
@@ -633,3 +633,79 @@ def test_execute_plan_changed_only_emits_cached_event(
     events = read_events(paths, ctx2.record.run_id)
     types = [e["type"] for e in events]
     assert "step_cached" in types
+
+
+# ---------------------------------------------------------------------------
+# Phase 24: Exclusive mode – blocked step handling
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_blocked_step_fails_clearly(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A step marked STATUS_BLOCKED fails the run with a clear error.
+
+    In exclusive mode with input_check, if a required input artefact is
+    unavailable the planner marks the step as blocked.  The engine should
+    fail the run and emit a step_failed event with the blocking reason.
+    """
+    py_src = _write_source(
+        tmp_path,
+        "downstream",
+        """
+        from orchetto.runtime_api import load
+        load("x.upstream")
+        """,
+    )
+
+    steps = (
+        StepDef(
+            name="upstream",
+            kind="python",
+            source=str(_write_source(tmp_path, "upstream", "print('up')")),
+            outputs={"o": "x.upstream"},
+        ),
+        StepDef(
+            name="downstream",
+            kind="python",
+            source=str(py_src),
+            inputs={"u": "x.upstream"},
+            outputs={"o": "x.downstream"},
+        ),
+    )
+    pipeline = PipelineDef(name="blocked_test", steps=steps)
+
+    # Plan in exclusive mode with input_check – upstream never ran so
+    # x.upstream has no registered version, making downstream blocked.
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        mode="exclusive",
+        targets=["downstream"],
+        input_check=lambda step: False,
+    )
+
+    assert plan.steps[0].status == STATUS_BLOCKED
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "failed"
+    assert record.steps.get("downstream") == "failed"
+
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert "step_failed" in types
+    assert "step_finished" not in types
+    assert "step_stdout" not in types
+
+    # The error message should mention unavailable inputs.
+    fail_events = [e for e in events if e["type"] == "step_failed"]
+    assert any("unavailable" in e.get("error", "").lower() for e in fail_events)
