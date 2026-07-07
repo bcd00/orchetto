@@ -60,6 +60,14 @@ inspect_app = typer.Typer(
 )
 app.add_typer(inspect_app, name="inspect")
 
+diff_app = typer.Typer(
+    name="diff",
+    help="Compare runs and their outputs.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(diff_app, name="diff")
+
 
 @app.callback()
 def _main(
@@ -641,6 +649,33 @@ def inspect_asset(
                     typer.echo(f"    {icon} {r.get('validator_name', '?')}: {r.get('summary', '')}")
     if not has_any:
         typer.echo("  (no validation results recorded)")
+
+
+# ---------------------------------------------------------------------------
+# Phase 25: diff run
+# ---------------------------------------------------------------------------
+
+
+@diff_app.command("run")
+def diff_run(
+    run_a: Annotated[str, typer.Argument(help="First run id to compare.")],
+    run_b: Annotated[str, typer.Argument(help="Second run id to compare.")],
+) -> None:
+    """Compare two runs and show differences in steps, assets, and validations."""
+    from orchetto.errors import PipelineError
+    from orchetto.inspect import diff_runs, render_run_diff
+    from orchetto.storage import load_run_record, setup_storage
+
+    try:
+        paths = setup_storage()
+        record_a = load_run_record(paths, run_a)
+        record_b = load_run_record(paths, run_b)
+    except PipelineError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    diff = diff_runs(paths, run_a, run_b, record_a, record_b)
+    typer.echo(render_run_diff(diff))
 
 
 # ---------------------------------------------------------------------------
