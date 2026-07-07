@@ -361,3 +361,196 @@ def test_execute_plan_missing_produced_artefact_fails_cleanly(
     assert "step_finished" not in types
     # No stdout/stderr lines – the step body never ran.
     assert "step_stdout" not in types
+
+
+# ---------------------------------------------------------------------------
+# Phase 23: Caching behaviour
+# ---------------------------------------------------------------------------
+
+
+def test_execute_plan_cached_step_skipped(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """A step marked STATUS_CACHED is skipped and recorded as 'cached'."""
+    ext_file = tmp_path / "data.json"
+    ext_file.write_text(json.dumps({"value": 1}))
+
+    py_src = _write_source(
+        tmp_path,
+        "producer",
+        """
+        from orchetto.runtime_api import load, save
+        data = load("raw.data")
+        save("x.out", {"doubled": data["value"] * 2})
+        """,
+    )
+
+    pipeline = PipelineDef(
+        name="cache_test",
+        external_assets=(ExternalAssetDef(name="raw.data", uri="data.json"),),
+        steps=(
+            StepDef(
+                name="producer",
+                kind="python",
+                source=str(py_src),
+                inputs={"raw": "raw.data"},
+                outputs={"o": "x.out"},
+            ),
+        ),
+    )
+
+    from orchetto.runtime.planner import STATUS_CACHED, PlannedStep
+
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        mode="build",
+    )
+    plan.steps = [
+        PlannedStep(step_name="producer", status=STATUS_CACHED, reason="Cache hit"),
+    ]
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "success"
+    assert record.steps.get("producer") == "cached"
+
+    events = read_events(paths, run_id)
+    types = [e["type"] for e in events]
+    assert "step_cached" in types
+    assert "step_started" not in types
+
+
+def test_execute_plan_saves_cache_record(
+    paths: StoragePaths,
+    run_id: str,
+    tmp_path: Path,
+) -> None:
+    """After a successful step, a cache record is persisted."""
+    from orchetto.runtime.cache import load_cache_record
+
+    ext_file = tmp_path / "data.json"
+    ext_file.write_text(json.dumps({"value": 42}))
+
+    py_src = _write_source(
+        tmp_path,
+        "producer",
+        """
+        from orchetto.runtime_api import load, save
+        data = load("raw.data")
+        save("x.out", {"result": data["value"]})
+        """,
+    )
+
+    pipeline = PipelineDef(
+        name="cache_save",
+        external_assets=(ExternalAssetDef(name="raw.data", uri="data.json"),),
+        steps=(
+            StepDef(
+                name="producer",
+                kind="python",
+                source=str(py_src),
+                inputs={"raw": "raw.data"},
+                outputs={"o": "x.out"},
+            ),
+        ),
+    )
+
+    plan = plan_execution(
+        step_graph=_build_graph(pipeline),
+        run_id=run_id,
+        mode="build",
+    )
+
+    record = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record.status == "success"
+    cache_record = load_cache_record(paths, "producer")
+    assert cache_record is not None
+    assert cache_record.step_name == "producer"
+    assert cache_record.run_id == run_id
+    assert len(cache_record.fingerprint) == 64
+
+
+def test_execute_plan_second_run_uses_cache(
+    paths: StoragePaths,
+    tmp_path: Path,
+) -> None:
+    """Running the same pipeline twice: second run should cache-hit."""
+    from orchetto.runtime import create_run
+    from orchetto.runtime.cache import make_cache_check
+
+    ext_file = tmp_path / "data.json"
+    ext_file.write_text(json.dumps({"value": 7}))
+
+    py_src = _write_source(
+        tmp_path,
+        "producer",
+        """
+        from orchetto.runtime_api import load, save
+        data = load("raw.data")
+        save("x.out", {"result": data["value"]})
+        """,
+    )
+
+    pipeline = PipelineDef(
+        name="cache_second",
+        external_assets=(ExternalAssetDef(name="raw.data", uri="data.json"),),
+        steps=(
+            StepDef(
+                name="producer",
+                kind="python",
+                source=str(py_src),
+                inputs={"raw": "raw.data"},
+                outputs={"o": "x.out"},
+            ),
+        ),
+    )
+
+    step_graph = _build_graph(pipeline)
+
+    # First run.
+    ctx1 = create_run(paths, "cache_second")
+    plan1 = plan_execution(step_graph, run_id=ctx1.record.run_id, mode="build")
+    record1 = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan1,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+    assert record1.status == "success"
+    assert record1.steps.get("producer") == "success"
+
+    # Second run with cache check.
+    ctx2 = create_run(paths, "cache_second")
+    cache_check = make_cache_check(paths, pipeline, step_graph, {})
+    plan2 = plan_execution(
+        step_graph,
+        run_id=ctx2.record.run_id,
+        mode="build",
+        cache_check=cache_check,
+    )
+    record2 = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan2,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+    assert record2.status == "success"
+    assert record2.steps.get("producer") == "cached"

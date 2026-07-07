@@ -43,7 +43,7 @@ from typing import Any
 from orchetto.errors import ExecutionError
 from orchetto.graph.builder import StepGraph
 from orchetto.graph.selection import select_exclusive, select_targets
-from orchetto.model.run import MODE_BUILD, MODE_EXCLUSIVE
+from orchetto.model.run import MODE_BUILD, MODE_CHANGED_ONLY, MODE_EXCLUSIVE, MODE_FORCE
 
 __all__ = [
     "ExecutionPlan",
@@ -183,7 +183,7 @@ def plan_execution(
     target_list = _normalize_targets(targets)
 
     # Select steps based on mode.
-    if mode == MODE_BUILD:
+    if mode in (MODE_BUILD, MODE_FORCE, MODE_CHANGED_ONLY):
         selected = _select_for_build(step_graph, target_list)
     elif mode == MODE_EXCLUSIVE:
         selected = (
@@ -328,7 +328,10 @@ def _determine_status(
         A ``(status, reason)`` tuple.
     """
     # Cache check takes priority (a cache hit means we don't need to run).
-    if cache_check is not None and cache_check(step_name):
+    # MODE_FORCE ignores cache entirely – all steps are re-executed.
+    if mode != MODE_FORCE and cache_check is not None and cache_check(step_name):
+        if mode == MODE_CHANGED_ONLY:
+            return STATUS_SKIPPED, "Cache hit – step unchanged (changed-only mode)"
         return STATUS_CACHED, "Cache hit – step may be skipped"
 
     # In exclusive mode, check whether inputs are available.

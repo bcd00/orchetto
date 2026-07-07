@@ -140,6 +140,14 @@ def run(
         bool,
         typer.Option("--exclusively", help="Run only the target step(s) without upstream closure."),
     ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Re-execute the selected target without cache."),
+    ] = False,
+    changed_only: Annotated[
+        bool,
+        typer.Option("--changed-only", help="Only run changed steps within the selected closure."),
+    ] = False,
     detach: Annotated[
         bool,
         typer.Option("--detach", help="Run in background (detached mode)."),
@@ -168,8 +176,8 @@ def run(
     from orchetto.errors import PipelineError
     from orchetto.graph import build_graphs
     from orchetto.model.defs import validate_pipeline_def
-    from orchetto.model.run import MODE_BUILD, MODE_EXCLUSIVE
-    from orchetto.runtime import generate_run_id, plan_execution
+    from orchetto.model.run import MODE_BUILD, MODE_CHANGED_ONLY, MODE_EXCLUSIVE, MODE_FORCE
+    from orchetto.runtime import generate_run_id, make_cache_check, plan_execution
     from orchetto.storage import setup_storage
 
     # Use per-command --module if provided, otherwise fall back to global.
@@ -193,9 +201,29 @@ def run(
         validate_pipeline_def(pipeline)
         step_graph, _ = build_graphs(pipeline)
 
-        mode = MODE_EXCLUSIVE if exclusively else MODE_BUILD
+        # Determine execution mode.
+        if exclusively:
+            mode = MODE_EXCLUSIVE
+        elif force:
+            mode = MODE_FORCE
+        elif changed_only:
+            mode = MODE_CHANGED_ONLY
+        else:
+            mode = MODE_BUILD
+
         targets = [target] if target else []
         parsed_params = _parse_params(params)
+
+        # Build cache check for modes that use caching.
+        # MODE_FORCE skips cache entirely; all other modes check cache.
+        cache_check = None
+        if mode != MODE_FORCE:
+            cache_check = make_cache_check(
+                paths,
+                pipeline,
+                step_graph,
+                parsed_params,
+            )
 
         # Build the plan before persisting a run record so that planning
         # failures (e.g. unknown target) don't leave a stale "pending"
@@ -205,6 +233,7 @@ def run(
             run_id=run_id,
             mode=mode,
             targets=targets,
+            cache_check=cache_check,
         )
 
         if detach and internal_run_id is None:
@@ -225,6 +254,8 @@ def run(
                 target=target,
                 mod=mod,
                 exclusively=exclusively,
+                force=force,
+                changed_only=changed_only,
                 params_list=params,
             )
             typer.echo(f"Detached run started: {run_id}")
@@ -650,6 +681,8 @@ def _spawn_detached_child(
     target: str,
     mod: Path,
     exclusively: bool,
+    force: bool,
+    changed_only: bool,
     params_list: list[str] | None,
 ) -> None:
     """Spawn a detached child process to execute the run in the background."""
@@ -659,6 +692,10 @@ def _spawn_detached_child(
     cmd.extend(["--module", str(mod), "--internal-run-id", run_id])
     if exclusively:
         cmd.append("--exclusively")
+    if force:
+        cmd.append("--force")
+    if changed_only:
+        cmd.append("--changed-only")
     for p in params_list or []:
         cmd.extend(["--param", p])
 

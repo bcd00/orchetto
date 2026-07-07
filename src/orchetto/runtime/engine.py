@@ -35,7 +35,7 @@ from orchetto.model.run import (
 )
 from orchetto.model.validation import FAIL, PASS, WARN
 from orchetto.runtime.context import StepContext, write_step_context
-from orchetto.runtime.planner import STATUS_PENDING, ExecutionPlan
+from orchetto.runtime.planner import STATUS_CACHED, STATUS_PENDING, ExecutionPlan
 from orchetto.storage.artefacts import create_artefact_version_dir, get_latest_artefact
 from orchetto.storage.events import append_event
 from orchetto.storage.paths import StoragePaths, normalize_asset_name, utc_now_iso
@@ -53,6 +53,7 @@ STEP_RUNNING = "running"
 STEP_SUCCESS = "success"
 STEP_FAILED = "failed"
 STEP_SKIPPED = "skipped"
+STEP_CACHED = "cached"
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +183,23 @@ def execute_plan(
 
     # Execute each planned step.
     for planned_step in plan.steps:
+        if planned_step.status == STATUS_CACHED:
+            # Cache hit: skip execution, record as cached, and reuse
+            # prior artefact version metadata.
+            step = step_map.get(planned_step.step_name)
+            if step is not None:
+                for asset_name in step.outputs.values():
+                    if asset_name not in record.produced_artifacts:
+                        record.produced_artifacts.append(asset_name)
+            record.steps[planned_step.step_name] = STEP_CACHED
+            _emit_event(
+                paths,
+                run_id,
+                on_event,
+                {"type": "step_cached", "step": planned_step.step_name},
+            )
+            continue
+
         if planned_step.status != STATUS_PENDING:
             record.steps[planned_step.step_name] = STEP_SKIPPED
             continue
@@ -243,6 +261,8 @@ def execute_plan(
         record.steps[step.name] = STEP_SUCCESS
         # Persist after each step so a crash doesn't lose completed steps.
         _update_produced_artifacts(paths, record, step, run_id)
+        # Save cache record so future runs can skip this step.
+        _save_step_cache(paths, step, run_id, record.params, external_map)
         save_run_record(paths, record)
 
     # All steps succeeded.
@@ -634,3 +654,42 @@ def _update_produced_artifacts(
         metadata_file = paths.artefact_metadata_file(asset_name, run_id)
         if metadata_file.exists() and asset_name not in record.produced_artifacts:
             record.produced_artifacts.append(asset_name)
+
+
+# ---------------------------------------------------------------------------
+# Internal: cache record saving
+# ---------------------------------------------------------------------------
+
+
+def _save_step_cache(
+    paths: StoragePaths,
+    step: StepDef,
+    run_id: str,
+    params: dict[str, Any],
+    external_map: dict[str, str],
+) -> None:
+    """Compute fingerprint and persist a cache record after successful execution.
+
+    If the fingerprint cannot be computed (e.g. a source file is missing),
+    the cache record is silently skipped – the step still executed, it just
+    won't be cacheable in future runs.
+    """
+    from orchetto.runtime.cache import (
+        StepCacheRecord,
+        compute_step_fingerprint,
+        save_cache_record,
+    )
+
+    fingerprint = compute_step_fingerprint(step, params, paths, external_map)
+    if fingerprint is None:
+        return
+
+    output_artefacts = {asset_name: run_id for asset_name in step.outputs.values()}
+    cache_record = StepCacheRecord(
+        step_name=step.name,
+        fingerprint=fingerprint,
+        run_id=run_id,
+        output_artefacts=output_artefacts,
+        created_at=utc_now_iso(),
+    )
+    save_cache_record(paths, cache_record)

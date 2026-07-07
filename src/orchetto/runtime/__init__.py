@@ -20,6 +20,13 @@ Public API:
 
 from __future__ import annotations
 
+from orchetto.runtime.cache import (
+    StepCacheRecord,
+    compute_step_fingerprint,
+    load_cache_record,
+    make_cache_check,
+    save_cache_record,
+)
 from orchetto.runtime.context import (
     ORCHETTO_CONTEXT_PATH_ENV,
     RunContext,
@@ -57,18 +64,23 @@ __all__ = [
     "ORCHETTO_WORKSPACE_ROOT_ENV",
     "PlannedStep",
     "RunContext",
+    "StepCacheRecord",
     "StepContext",
     "build_step_env",
+    "compute_step_fingerprint",
     "create_run",
     "detect_git_commit",
     "execute_plan",
     "generate_run_id",
     "get_executor",
+    "load_cache_record",
     "load_step_context_from_env",
     "load_step_context_from_file",
+    "make_cache_check",
     "plan_execution",
     "plan_from_dict",
     "plan_to_json",
+    "save_cache_record",
     "step_context_file",
     "step_context_from_dict",
     "step_context_to_dict",

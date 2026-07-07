@@ -477,3 +477,94 @@ def test_plan_from_dict_empty_steps_ok() -> None:
     assert plan.steps == []
     assert plan.mode == "build"
     assert plan.targets == []
+
+
+# ---------------------------------------------------------------------------
+# Phase 23: MODE_FORCE and MODE_CHANGED_ONLY
+# ---------------------------------------------------------------------------
+
+
+def test_force_mode_selects_upstream_closure() -> None:
+    """MODE_FORCE selects the full upstream closure, same as build mode."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+    plan = plan_execution(sg, run_id="r1", mode="force", targets="d")
+    assert plan.mode == "force"
+    assert plan.step_names == ["a", "b", "c", "d"]
+
+
+def test_force_mode_all_steps_pending() -> None:
+    """MODE_FORCE ignores cache_check – all steps are pending."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+
+    def always_cache(step_name: str) -> bool:
+        return True
+
+    plan = plan_execution(sg, run_id="r1", mode="force", targets="d", cache_check=always_cache)
+    for ps in plan.steps:
+        assert ps.status == STATUS_PENDING
+
+
+def test_changed_only_mode_selects_upstream_closure() -> None:
+    """MODE_CHANGED_ONLY selects the full upstream closure."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+    plan = plan_execution(sg, run_id="r1", mode="changed_only", targets="d")
+    assert plan.mode == "changed_only"
+    assert plan.step_names == ["a", "b", "c", "d"]
+
+
+def test_changed_only_mode_cache_hit_marks_skipped() -> None:
+    """In changed_only mode, cache hits are marked as skipped (not cached)."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+
+    def always_cache(step_name: str) -> bool:
+        return True
+
+    plan = plan_execution(sg, run_id="r1", mode="changed_only", cache_check=always_cache)
+    for ps in plan.steps:
+        assert ps.status == STATUS_SKIPPED
+
+
+def test_changed_only_mode_cache_miss_marks_pending() -> None:
+    """In changed_only mode, cache misses are marked as pending."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+
+    def never_cache(step_name: str) -> bool:
+        return False
+
+    plan = plan_execution(sg, run_id="r1", mode="changed_only", cache_check=never_cache)
+    for ps in plan.steps:
+        assert ps.status == STATUS_PENDING
+
+
+def test_build_mode_cache_hit_marks_cached() -> None:
+    """In build mode, cache hits are marked as cached (not skipped)."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+
+    def always_cache(step_name: str) -> bool:
+        return True
+
+    plan = plan_execution(sg, run_id="r1", mode="build", cache_check=always_cache)
+    for ps in plan.steps:
+        assert ps.status == STATUS_CACHED
+
+
+def test_force_mode_no_targets_selects_all() -> None:
+    """MODE_FORCE with no targets selects all steps."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+    plan = plan_execution(sg, run_id="r1", mode="force")
+    assert plan.step_names == ["a", "b", "c", "d"]
+
+
+def test_changed_only_mode_no_targets_selects_all() -> None:
+    """MODE_CHANGED_ONLY with no targets selects all steps."""
+    p = _diamond_pipeline()
+    sg, _ = build_graphs(p)
+    plan = plan_execution(sg, run_id="r1", mode="changed_only")
+    assert plan.step_names == ["a", "b", "c", "d"]

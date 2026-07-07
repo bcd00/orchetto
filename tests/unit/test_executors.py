@@ -753,10 +753,12 @@ def test_execute_plan_skips_non_pending_steps(
     )
 
     assert record.status == "success"
-    assert record.steps.get("skip") == "skipped"
+    assert record.steps.get("skip") == "cached"
     # No step_started event should be emitted.
     events = read_events(paths, run_id)
     assert not any(e["type"] == "step_started" for e in events)
+    # A step_cached event should be emitted.
+    assert any(e["type"] == "step_cached" for e in events)
 
 
 # ---------------------------------------------------------------------------

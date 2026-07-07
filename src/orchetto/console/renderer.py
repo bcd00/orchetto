@@ -31,6 +31,7 @@ _RUN_START = "\u25b6"  # ▶
 _RUN_END = "\u25a0"  # ■
 _STEP_START = "\u25b8"  # ▸
 _STEP_OK = "\u2713"  # ✓
+_STEP_CACHED = "\u2248"  # ≈
 _STEP_FAIL = "\u2717"  # ✗
 _VALIDATE_OK = "\u2713"  # ✓
 _VALIDATE_FAIL = "\u2717"  # ✗
@@ -125,6 +126,11 @@ class ConsoleRenderer:
             label += f": {error}"
         self._emit(label, color=typer.colors.RED, err=True)
 
+    def _render_step_cached(self, event: dict[str, Any]) -> None:
+        step = event.get("step", "?")
+        label = f"  {_STEP_CACHED} [{step}] Cached  (skipped – cache hit)"
+        self._emit(label, color=typer.colors.YELLOW, err=True)
+
     def _render_step_stdout(self, event: dict[str, Any]) -> None:
         step = event.get("step", "?")
         line = event.get("line", "")
@@ -179,6 +185,7 @@ _HANDLERS: dict[str, Any] = {
     "run_finished": ConsoleRenderer._render_run_finished,
     "step_started": ConsoleRenderer._render_step_started,
     "step_finished": ConsoleRenderer._render_step_finished,
+    "step_cached": ConsoleRenderer._render_step_cached,
     "step_failed": ConsoleRenderer._render_step_failed,
     "step_stdout": ConsoleRenderer._render_step_stdout,
     "step_stderr": ConsoleRenderer._render_step_stderr,
