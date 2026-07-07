@@ -554,3 +554,82 @@ def test_execute_plan_second_run_uses_cache(
     )
     assert record2.status == "success"
     assert record2.steps.get("producer") == "cached"
+
+
+def test_execute_plan_changed_only_emits_cached_event(
+    paths: StoragePaths,
+    tmp_path: Path,
+) -> None:
+    """Bug 4: changed_only mode emits step_cached event for cache-hit steps."""
+    from orchetto.runtime import create_run
+    from orchetto.runtime.cache import make_cache_check
+    from orchetto.runtime.planner import STATUS_SKIPPED
+
+    ext_file = tmp_path / "data.json"
+    ext_file.write_text(json.dumps({"value": 7}))
+
+    py_src = _write_source(
+        tmp_path,
+        "producer",
+        """
+        from orchetto.runtime_api import load, save
+        data = load("raw.data")
+        save("x.out", {"result": data["value"]})
+        """,
+    )
+
+    pipeline = PipelineDef(
+        name="changed_only_events",
+        external_assets=(ExternalAssetDef(name="raw.data", uri="data.json"),),
+        steps=(
+            StepDef(
+                name="producer",
+                kind="python",
+                source=str(py_src),
+                inputs={"raw": "raw.data"},
+                outputs={"o": "x.out"},
+            ),
+        ),
+    )
+
+    step_graph = _build_graph(pipeline)
+
+    # First run – executes the step.
+    ctx1 = create_run(paths, "changed_only_events")
+    plan1 = plan_execution(step_graph, run_id=ctx1.record.run_id, mode="build")
+    execute_plan(
+        pipeline_def=pipeline,
+        plan=plan1,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    # Second run in changed_only mode – step should be cache-hit (skipped).
+    ctx2 = create_run(paths, "changed_only_events")
+    cache_check = make_cache_check(paths, pipeline, step_graph, {})
+    plan2 = plan_execution(
+        step_graph,
+        run_id=ctx2.record.run_id,
+        mode="changed_only",
+        cache_check=cache_check,
+    )
+
+    # Verify the planner marked it as STATUS_SKIPPED with a "Cache hit" reason.
+    assert plan2.steps[0].status == STATUS_SKIPPED
+    assert plan2.steps[0].reason.startswith("Cache hit")
+
+    record2 = execute_plan(
+        pipeline_def=pipeline,
+        plan=plan2,
+        workspace_root=paths.workspace_root,
+        stream_to_console=False,
+        paths=paths,
+    )
+
+    assert record2.status == "success"
+    assert record2.steps.get("producer") == "cached"
+
+    events = read_events(paths, ctx2.record.run_id)
+    types = [e["type"] for e in events]
+    assert "step_cached" in types

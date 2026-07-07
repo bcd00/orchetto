@@ -201,7 +201,19 @@ def execute_plan(
             continue
 
         if planned_step.status != STATUS_PENDING:
-            record.steps[planned_step.step_name] = STEP_SKIPPED
+            # In changed_only mode, cache-hit steps are marked STATUS_SKIPPED
+            # with a reason starting "Cache hit".  Emit a step_cached event
+            # for observability parity with build mode.
+            if planned_step.reason.startswith("Cache hit"):
+                record.steps[planned_step.step_name] = STEP_CACHED
+                _emit_event(
+                    paths,
+                    run_id,
+                    on_event,
+                    {"type": "step_cached", "step": planned_step.step_name},
+                )
+            else:
+                record.steps[planned_step.step_name] = STEP_SKIPPED
             continue
 
         step = step_map.get(planned_step.step_name)

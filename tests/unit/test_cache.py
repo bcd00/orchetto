@@ -117,10 +117,16 @@ class TestComputeStepFingerprint:
         ext_file = tmp_path / "raw.parquet"
         ext_file.write_text("data")
         external_map = {"raw.x": "raw.parquet"}
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "a.py").write_text("print('a')")
+        (scripts / "b.py").write_text("print('b')")
         step1 = _step("a", inputs={"raw": "raw.x"}, outputs={"o": "x.a"}, source="scripts/a.py")
         step2 = _step("a", inputs={"raw": "raw.x"}, outputs={"o": "x.a"}, source="scripts/b.py")
         fp1 = compute_step_fingerprint(step1, {}, paths, external_map)
         fp2 = compute_step_fingerprint(step2, {}, paths, external_map)
+        assert fp1 is not None
+        assert fp2 is not None
         assert fp1 != fp2
 
     def test_different_params_different_fingerprint(
@@ -129,14 +135,20 @@ class TestComputeStepFingerprint:
         ext_file = tmp_path / "raw.parquet"
         ext_file.write_text("data")
         external_map = {"raw.x": "raw.parquet"}
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "a.py").write_text("print('a')")
         step = _step(
             "a",
             inputs={"raw": "raw.x"},
             outputs={"o": "x.a"},
             params={"threshold": None},
+            source="scripts/a.py",
         )
         fp1 = compute_step_fingerprint(step, {"threshold": 10}, paths, external_map)
         fp2 = compute_step_fingerprint(step, {"threshold": 20}, paths, external_map)
+        assert fp1 is not None
+        assert fp2 is not None
         assert fp1 != fp2
 
     def test_unrelated_params_do_not_change_fingerprint(
@@ -145,14 +157,20 @@ class TestComputeStepFingerprint:
         ext_file = tmp_path / "raw.parquet"
         ext_file.write_text("data")
         external_map = {"raw.x": "raw.parquet"}
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "a.py").write_text("print('a')")
         step = _step(
             "a",
             inputs={"raw": "raw.x"},
             outputs={"o": "x.a"},
             params={"threshold": None},
+            source="scripts/a.py",
         )
         fp1 = compute_step_fingerprint(step, {"threshold": 10, "other": "x"}, paths, external_map)
         fp2 = compute_step_fingerprint(step, {"threshold": 10, "other": "y"}, paths, external_map)
+        assert fp1 is not None
+        assert fp2 is not None
         assert fp1 == fp2
 
     def test_command_based_step(self, paths: StoragePaths, tmp_path: Path) -> None:
@@ -176,7 +194,65 @@ class TestComputeStepFingerprint:
 
         ext_file.write_text("content_v2")
         fp2 = compute_step_fingerprint(step, {}, paths, external_map)
+        assert fp1 is not None
+        assert fp2 is not None
         assert fp1 != fp2
+
+    def test_source_file_missing_returns_none(self, paths: StoragePaths, tmp_path: Path) -> None:
+        """Bug 2: unreadable source file makes step uncacheable."""
+        ext_file = tmp_path / "raw.parquet"
+        ext_file.write_text("data")
+        external_map = {"raw.x": "raw.parquet"}
+        step = _step(
+            "a",
+            inputs={"raw": "raw.x"},
+            outputs={"o": "x.a"},
+            source="scripts/nonexistent.py",
+        )
+        fp = compute_step_fingerprint(step, {}, paths, external_map)
+        assert fp is None
+
+    def test_different_validators_different_fingerprint(
+        self, paths: StoragePaths, tmp_path: Path
+    ) -> None:
+        """Bug 1: adding/modifying validators invalidates the cache."""
+        from orchetto.validation.builtins import file_exists, not_null
+
+        ext_file = tmp_path / "raw.parquet"
+        ext_file.write_text("data")
+        external_map = {"raw.x": "raw.parquet"}
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "a.py").write_text("print('a')")
+
+        step_no_val = _step(
+            "a", inputs={"raw": "raw.x"}, outputs={"o": "x.a"}, source="scripts/a.py"
+        )
+        step_with_val = StepDef(
+            name="a",
+            kind="python",
+            source="scripts/a.py",
+            inputs={"raw": "raw.x"},
+            outputs={"o": "x.a"},
+            validators={"o": (file_exists(),)},
+        )
+        step_diff_val = StepDef(
+            name="a",
+            kind="python",
+            source="scripts/a.py",
+            inputs={"raw": "raw.x"},
+            outputs={"o": "x.a"},
+            validators={"o": (not_null(),)},
+        )
+
+        fp_no = compute_step_fingerprint(step_no_val, {}, paths, external_map)
+        fp_with = compute_step_fingerprint(step_with_val, {}, paths, external_map)
+        fp_diff = compute_step_fingerprint(step_diff_val, {}, paths, external_map)
+        assert fp_no is not None
+        assert fp_with is not None
+        assert fp_diff is not None
+        assert fp_no != fp_with
+        assert fp_with != fp_diff
 
 
 # ---------------------------------------------------------------------------
@@ -207,19 +283,23 @@ class TestCacheRecordPersistence:
         assert load_cache_record(paths, "nonexistent") is None
 
     def test_load_corrupt_returns_none(self, paths: StoragePaths) -> None:
-        cache_file = paths.cache_dir / "bad_step.json"
+        from orchetto.runtime.cache import _cache_file
+
+        cache_file = _cache_file(paths, "bad_step")
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text("not valid json")
         assert load_cache_record(paths, "bad_step") is None
 
     def test_save_creates_directory(self, paths: StoragePaths) -> None:
+        from orchetto.runtime.cache import _cache_file
+
         record = StepCacheRecord(
             step_name="new_step",
             fingerprint="def456",
             run_id="run-002",
         )
         save_cache_record(paths, record)
-        assert (paths.cache_dir / "new_step.json").exists()
+        assert _cache_file(paths, "new_step").exists()
 
     def test_save_overwrites_existing(self, paths: StoragePaths) -> None:
         record1 = StepCacheRecord(
@@ -240,6 +320,30 @@ class TestCacheRecordPersistence:
         assert loaded is not None
         assert loaded.fingerprint == "new"
         assert loaded.run_id == "run-002"
+
+    def test_no_collision_between_normalised_names(self, paths: StoragePaths) -> None:
+        """Bug 3: step names that normalise to the same string must not collide."""
+        record1 = StepCacheRecord(
+            step_name="step:a",
+            fingerprint="fp1",
+            run_id="run-001",
+        )
+        record2 = StepCacheRecord(
+            step_name="step_a",
+            fingerprint="fp2",
+            run_id="run-002",
+        )
+        save_cache_record(paths, record1)
+        save_cache_record(paths, record2)
+
+        loaded1 = load_cache_record(paths, "step:a")
+        loaded2 = load_cache_record(paths, "step_a")
+        assert loaded1 is not None
+        assert loaded2 is not None
+        assert loaded1.fingerprint == "fp1"
+        assert loaded2.fingerprint == "fp2"
+        assert loaded1.run_id == "run-001"
+        assert loaded2.run_id == "run-002"
 
 
 # ---------------------------------------------------------------------------

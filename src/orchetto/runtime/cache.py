@@ -16,13 +16,16 @@ This module implements Phase 23 of the plan.  It provides:
 Fingerprint design
 ------------------
 
-The fingerprint is a SHA-256 hex digest combining three components:
+The fingerprint is a SHA-256 hex digest combining four components:
 
 1. **Step source hash** – SHA-256 of the source file content (for
    ``source``-based steps) or the command/callable string.
 2. **Params hash** – SHA-256 of the JSON-serialised params declared by the
    step (filtered to keys in ``step.params``).
-3. **Upstream artefact hash** – SHA-256 of the sorted concatenation of
+3. **Validator hash** – SHA-256 of the JSON-serialised output validators
+   declared by the step, so that adding or modifying a validator
+   invalidates the cache.
+4. **Upstream artefact hash** – SHA-256 of the sorted concatenation of
    per-input asset hashes.  For produced assets, the ``ArtefactRecord.hash``
    field is used.  For external assets, a streaming SHA-256 of the file
    content is computed.
@@ -46,7 +49,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from orchetto.graph.builder import StepGraph
 from orchetto.model.defs import PipelineDef, StepDef
@@ -64,6 +67,9 @@ __all__ = [
 
 # Chunk size for streaming file hashes.
 _HASH_CHUNK = 65536
+
+# Suffix length for cache file name hash.
+_CACHE_HASH_LEN = 8
 
 
 @dataclass
@@ -104,6 +110,7 @@ def compute_step_fingerprint(
 
     - step source hash (file content or command/callable string)
     - params hash (only params declared by the step)
+    - validator hash (output validators declared by the step)
     - upstream artefact hashes (content hash from ``ArtefactRecord`` for
       produced assets, file content hash for external assets)
 
@@ -119,16 +126,24 @@ def compute_step_fingerprint(
         asset has no registered version).
     """
     source_hash = _compute_source_hash(step, paths)
+    if source_hash is None:
+        return None
     params_hash = _compute_params_hash(step, params)
+    validator_hash = _compute_validator_hash(step)
     upstream_hash = _compute_upstream_hash(step, paths, external_map)
     if upstream_hash is None:
         return None
-    combined = f"{source_hash}:{params_hash}:{upstream_hash}"
+    combined = f"{source_hash}:{params_hash}:{validator_hash}:{upstream_hash}"
     return hashlib.sha256(combined.encode()).hexdigest()
 
 
-def _compute_source_hash(step: StepDef, paths: StoragePaths) -> str:
-    """Compute a hash of the step's source code or command."""
+def _compute_source_hash(step: StepDef, paths: StoragePaths) -> str | None:
+    """Compute a hash of the step's source code or command.
+
+    Returns ``None`` if the source file cannot be read, making the step
+    uncacheable (consistent with how missing upstream artefacts are
+    handled).
+    """
     if step.source:
         src_path = Path(step.source)
         if not src_path.is_absolute():
@@ -143,7 +158,7 @@ def _compute_source_hash(step: StepDef, paths: StoragePaths) -> str:
                     h.update(chunk)
             return h.hexdigest()
         except OSError:
-            return hashlib.sha256(step.source.encode()).hexdigest()
+            return None
 
     if step.command:
         return hashlib.sha256(step.command.encode()).hexdigest()
@@ -165,6 +180,28 @@ def _compute_params_hash(step: StepDef, run_params: dict[str, Any]) -> str:
         if key in run_params:
             relevant[key] = run_params[key]
     return hashlib.sha256(json.dumps(relevant, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _compute_validator_hash(step: StepDef) -> str:
+    """Compute a hash of the step's output validators.
+
+    Validators are frozen dataclasses implementing the ``Validator``
+    protocol.  We serialise each validator via ``dataclasses.asdict`` and
+    hash the JSON representation so that adding, removing, or modifying a
+    validator invalidates the cache.
+    """
+    parts: list[str] = []
+    for port, validators in sorted(step.validators.items()):
+        for validator in validators:
+            if dataclasses.is_dataclass(validator):
+                v_dict = dataclasses.asdict(cast(Any, validator))
+                v_dict["_class"] = type(validator).__name__
+                parts.append(f"{port}:{json.dumps(v_dict, sort_keys=True, default=str)}")
+            else:
+                # Not a dataclass – fall back to class name + name attr.
+                parts.append(f"{port}:{type(validator).__name__}:{getattr(validator, 'name', '')}")
+    combined = "|".join(sorted(parts))
+    return hashlib.sha256(combined.encode()).hexdigest()
 
 
 def _compute_upstream_hash(
@@ -208,6 +245,14 @@ def _compute_upstream_hash(
             record = get_latest_artefact(paths, asset_name)
             if record is None:
                 return None
+            # MVP limitation: when an ArtefactRecord has hash=None (e.g. when
+            # artefacts are registered directly without computing a content
+            # hash), we fall back to run_id.  This is safe – run_id changes
+            # every run, so downstream steps will always be cache misses –
+            # but suboptimal.  In the edge case where the same run_id is
+            # reused with different content, it could produce a false hit.
+            # Fixing this requires ensuring all ArtefactRecords have content
+            # hashes, which is beyond the MVP scope.
             artefact_hash = record.hash or record.run_id
             parts.append(f"{asset_name}:{artefact_hash}")
 
@@ -221,8 +266,14 @@ def _compute_upstream_hash(
 
 
 def _cache_file(paths: StoragePaths, step_name: str) -> Path:
-    """Return the path to the cache record file for *step_name*."""
-    return paths.cache_dir / f"{normalize_asset_name(step_name)}.json"
+    """Return the path to the cache record file for *step_name*.
+
+    A short hash suffix is appended to prevent collisions between step
+    names that normalise to the same filename (e.g. ``step:a`` and
+    ``step_a``).
+    """
+    name_hash = hashlib.sha256(step_name.encode()).hexdigest()[:_CACHE_HASH_LEN]
+    return paths.cache_dir / f"{normalize_asset_name(step_name)}_{name_hash}.json"
 
 
 def save_cache_record(paths: StoragePaths, record: StepCacheRecord) -> Path:

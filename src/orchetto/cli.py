@@ -215,9 +215,11 @@ def run(
         parsed_params = _parse_params(params)
 
         # Build cache check for modes that use caching.
-        # MODE_FORCE skips cache entirely; all other modes check cache.
+        # MODE_FORCE skips cache entirely (all steps re-executed).
+        # MODE_EXCLUSIVE skips cache (its contract is "run only this step",
+        # not "skip if cached" – use --force to bypass cache in other modes).
         cache_check = None
-        if mode != MODE_FORCE:
+        if mode not in (MODE_FORCE, MODE_EXCLUSIVE):
             cache_check = make_cache_check(
                 paths,
                 pipeline,
