@@ -105,6 +105,42 @@ def test_graph_without_flags_errors(runner: CliRunner, pipeline_file: Path) -> N
 
 
 # ---------------------------------------------------------------------------
+# graph --dot
+# ---------------------------------------------------------------------------
+
+
+def test_graph_steps_dot(runner: CliRunner, pipeline_file: Path) -> None:
+    result = runner.invoke(app, ["--module", str(pipeline_file), "graph", "--steps", "--dot"])
+    assert result.exit_code == 0, result.output
+    assert "digraph" in result.output
+    assert "rankdir=LR" in result.output
+    assert "shape=box" in result.output
+    assert "clean" in result.output
+    assert "publish" in result.output
+
+
+def test_graph_assets_dot(runner: CliRunner, pipeline_file: Path) -> None:
+    result = runner.invoke(app, ["--module", str(pipeline_file), "graph", "--assets", "--dot"])
+    assert result.exit_code == 0, result.output
+    assert "digraph" in result.output
+    assert "rankdir=LR" in result.output
+    assert "shape=ellipse" in result.output
+    assert "raw.data" in result.output
+    assert "data.cleaned" in result.output
+    assert "data.published" in result.output
+    assert "fillcolor=lightgrey" in result.output
+
+
+def test_graph_dot_both(runner: CliRunner, pipeline_file: Path) -> None:
+    result = runner.invoke(
+        app, ["--module", str(pipeline_file), "graph", "--steps", "--assets", "--dot"]
+    )
+    assert result.exit_code == 0, result.output
+    # Two digraphs should be present.
+    assert result.output.count("digraph") == 2
+
+
+# ---------------------------------------------------------------------------
 # graph requires --module
 # ---------------------------------------------------------------------------
 

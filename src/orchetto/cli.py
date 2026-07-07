@@ -41,7 +41,6 @@ import typer
 from orchetto import __version__
 
 if TYPE_CHECKING:
-    from orchetto.graph.builder import AssetGraph, StepGraph
     from orchetto.model.defs import PipelineDef
     from orchetto.model.run import RunRecord
     from orchetto.storage.paths import StoragePaths
@@ -356,6 +355,10 @@ def graph(
         bool, typer.Option("--steps", help="Print the step dependency graph.")
     ] = False,
     assets: Annotated[bool, typer.Option("--assets", help="Print the asset graph.")] = False,
+    dot: Annotated[
+        bool,
+        typer.Option("--dot", help="Output in Graphviz DOT format instead of text."),
+    ] = False,
 ) -> None:
     """Print the step or asset graph for a pipeline."""
     module = _require_module(ctx)
@@ -365,6 +368,12 @@ def graph(
 
     from orchetto.errors import PipelineError
     from orchetto.graph import build_graphs
+    from orchetto.inspect import (
+        render_asset_graph,
+        render_asset_graph_dot,
+        render_step_graph,
+        render_step_graph_dot,
+    )
     from orchetto.model.defs import validate_pipeline_def
 
     pipeline = _load_pipeline(module)
@@ -375,10 +384,21 @@ def graph(
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
+    # MVP limitation: when --dot is used with both --steps and --assets, two
+    # separate ``digraph`` blocks are echoed one after another.  A DOT file
+    # can only contain one top-level graph, so the combined output is not
+    # valid DOT when piped to ``dot``.  Users should use --steps or --assets
+    # individually with --dot.  This is acceptable for the MVP.
     if steps:
-        _print_step_graph(pipeline.name, step_graph)
+        if dot:
+            typer.echo(render_step_graph_dot(pipeline.name, step_graph))
+        else:
+            typer.echo(render_step_graph(pipeline.name, step_graph))
     if assets:
-        _print_asset_graph(pipeline.name, asset_graph)
+        if dot:
+            typer.echo(render_asset_graph_dot(pipeline.name, asset_graph))
+        else:
+            typer.echo(render_asset_graph(pipeline.name, asset_graph))
 
 
 @app.command()
@@ -616,46 +636,6 @@ def _print_run_summary(paths: StoragePaths, record: RunRecord) -> None:
                 typer.echo(f"    {asset_name}: {artefact.path}")
             else:
                 typer.echo(f"    {asset_name}: (path unavailable)")
-
-
-# ---------------------------------------------------------------------------
-# Graph rendering helpers
-# ---------------------------------------------------------------------------
-
-
-def _print_step_graph(pipeline_name: str, step_graph: StepGraph) -> None:
-    """Render the step dependency graph as an adjacency list."""
-    typer.echo(f"Step graph: {pipeline_name} ({len(step_graph.deps)} steps)")
-    typer.echo()
-    typer.echo("Dependencies (adjacency list):")
-    for step_name in step_graph.order:
-        deps = sorted(step_graph.deps.get(step_name, set()))
-        if deps:
-            typer.echo(f"  {step_name} <- {', '.join(deps)}")
-        else:
-            typer.echo(f"  {step_name} <- (none)")
-    typer.echo()
-    typer.echo("Topological order:")
-    typer.echo("  " + " -> ".join(step_graph.order))
-
-
-def _print_asset_graph(pipeline_name: str, asset_graph: AssetGraph) -> None:
-    """Render the asset graph with producer/consumer relationships."""
-    all_assets = sorted(asset_graph.all_assets)
-    typer.echo(f"Asset graph: {pipeline_name} ({len(all_assets)} assets)")
-    typer.echo()
-    for name in all_assets:
-        if name in asset_graph.external:
-            kind = "external"
-            producer = "(external)"
-        else:
-            kind = "produced"
-            producer = asset_graph.produced_by.get(name, "?")
-        consumers = sorted(asset_graph.consumed_by.get(name, set()))
-        consumers_str = ", ".join(consumers) if consumers else "(none)"
-        typer.echo(f"  [{kind}] {name}")
-        typer.echo(f"      produced by: {producer}")
-        typer.echo(f"      consumed by: {consumers_str}")
 
 
 # ---------------------------------------------------------------------------
