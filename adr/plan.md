@@ -1058,6 +1058,70 @@ Nice-to-have commands:
 - `orchetto clean runs`
 - `orchetto doctor`
 
+Decision (implemented):
+
+1. Error messages:
+   - Enhanced the "no registered version" error in `_resolve_input_path`
+     to suggest running upstream steps or using `--force`.
+   - All `PipelineError` subclasses in the CLI are caught and rendered
+     with red highlighting and a non-zero exit code.
+
+2. Integration tests:
+   - `tests/integration/test_hardening.py` covers partial failure
+     artefact preservation, event stream integrity, doctor health
+     checks, and clean-then-doctor consistency.
+   - `tests/unit/test_engine.py` adds cancellation and crash protection
+     tests.
+   - `tests/unit/test_cli.py` adds 12 tests for clean cache, clean runs,
+     and doctor commands.
+
+3. Signal handling for cancellation:
+   - `_CancelEvent` class in `cli.py` provides a thread-safe flag.
+   - `SIGINT` and `SIGTERM` handlers are installed around the
+     `execute_plan` call and restored in a `finally` block.
+   - The `cancel_check` callback is checked before each step in
+     `execute_plan`. When triggered, the run is marked `RUN_CANCELLED`,
+     the run record is persisted, and a terminal `run_finished` event
+     is emitted. Completed step logs and artefacts are preserved.
+
+4. Crash protection:
+   - The main execution loop in `execute_plan` is wrapped in
+     `try/except Exception`. On unexpected errors, the run record is
+     persisted as `RUN_FAILED` with `finished_at` set, and a
+     `run_finished` event with the error message is emitted.
+   - A `_finished` flag prevents duplicate `run_finished` events if
+     the exception occurs during the success path's own event emission.
+   - Logs, artefacts, and executed notebooks from completed steps
+     remain on disk.
+
+5. Clean-up commands:
+   - `orchetto clean cache` removes all `*.json` cache records under
+     `.orchetto/cache/`. Supports `--dry-run`.
+   - `orchetto clean runs` removes old run directories. Supports
+     `--keep N` (preserve most recent), `--status` (filter by status),
+     and `--dry-run`. The runs index is updated under lock before
+     directory deletion so that interruption leaves orphaned
+     directories (detectable by `doctor`) rather than dangling index
+     references.
+
+6. `orchetto doctor`:
+   - Check 1: top-level `.orchetto/` subdirectories exist.
+   - Check 2: runs index is readable; indexed runs have directories
+     and `run.json` files.
+   - Check 3: assets index is readable; indexed versions have
+     metadata files.
+   - Check 4: orphaned run directories (on disk but not in index).
+   - Check 5: stale PID files (process no longer alive).
+   - Exits non-zero if any issues are found.
+
+Known limitations (MVP):
+- `_is_child_alive` uses `os.kill(pid, 0)` which checks whether *any*
+  process with that PID exists, not specifically the original child.
+  PID reuse by the OS can cause false negatives. This is documented in
+  the `doctor` command's Check 5 comment and is an inherent limitation
+  of PID-based liveness checks without additional mechanisms (e.g.,
+  process groups, PID FDs).
+
 XXXII. Minimal test plan by phase
 
 This is important for agent guidance.

@@ -1,0 +1,7 @@
+customer_id,name,orders,total_spent
+1,Alice,5,750.00
+2,Bob,1,25.00
+3,Charlie,3,385.50
+4,Diana,0,0.00
+5,Eve,2,180.00
+6,Frank,1,15.00

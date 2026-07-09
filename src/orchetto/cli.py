@@ -1,26 +1,23 @@
 """orchetto command-line interface.
 
-Phase 7 implements the non-execution commands:
+Commands:
 
-* ``orchetto --module path graph --steps``
-* ``orchetto --module path graph --assets``
-* ``orchetto --module path validate``
-* ``orchetto runs``
-* ``orchetto inspect run <run_id>``
-
-Phase 18 implements the execution command:
-
-* ``orchetto --module path run <target>``
-* ``orchetto run <target> --exclusively``
-* ``orchetto run <target> --detach``
-* ``orchetto run <target> --param key=value``
-* ``orchetto run <target> --module path``
-
-Phase 21 enhances the inspect commands:
-
-* ``orchetto inspect run <run_id>`` – step outcomes, produced artefacts, validations
-* ``orchetto inspect asset <asset_name>`` – versions, latest, validation history
-* ``orchetto runs`` – status, pipeline, created time, targets
+* ``orchetto --module path run [target]`` — execute a pipeline
+* ``orchetto --module path run [target] --exclusively`` — run without upstream
+* ``orchetto --module path run [target] --detach`` — background execution
+* ``orchetto --module path run [target] --param key=value`` — pass parameters
+* ``orchetto --module path validate`` — validate pipeline definition and graph
+* ``orchetto --module path graph --steps`` / ``--assets`` — show graphs
+* ``orchetto --module path graph --steps --dot`` — DOT export
+* ``orchetto runs`` — list recorded runs
+* ``orchetto status <run_id>`` — show run status
+* ``orchetto logs <run_id>`` / ``-f`` — show or follow logs
+* ``orchetto inspect run <run_id>`` — detailed run summary
+* ``orchetto inspect asset <asset_name>`` — asset version history
+* ``orchetto diff run <run_a> <run_b>`` — compare two runs
+* ``orchetto doctor`` — workspace health checks
+* ``orchetto clean cache`` — remove step cache records
+* ``orchetto clean runs`` — remove old run directories
 
 The ``--module`` option is global and must be supplied before the subcommand.
 It can also be passed per-command to ``run``.
