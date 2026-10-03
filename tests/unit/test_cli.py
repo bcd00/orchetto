@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+import orchetto
 from orchetto.cli import app
 
 # ---------------------------------------------------------------------------
@@ -928,3 +929,21 @@ def test_doctor_finds_stale_pid(
     assert result.exit_code == 1, result.output
     assert "Stale PID file" in result.output
     assert "fake-run-20260101.pid" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Package / version checks (moved from tests/test_placeholder.py)
+# ---------------------------------------------------------------------------
+
+
+def test_package_importable() -> None:
+    import orchetto
+
+    assert orchetto.__version__
+
+
+def test_version_command(runner: CliRunner) -> None:
+    """`orchetto version` prints the installed version."""
+    result = runner.invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert orchetto.__version__ in result.output

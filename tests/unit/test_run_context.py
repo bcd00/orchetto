@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -60,9 +61,9 @@ def test_generate_run_id_is_unique() -> None:
 
 
 def test_generate_run_id_with_explicit_now() -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    now = datetime(2026, 7, 5, 13, 40, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 5, 13, 40, 12, tzinfo=UTC)
     rid = generate_run_id(now=now)
     assert rid.startswith("2026-07-05T13-40-12Z_")
 

@@ -39,7 +39,7 @@ The directory layout follows the architecture document::
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ORCHETTO_DIR_NAME = ".orchetto"
@@ -78,7 +78,7 @@ def utc_now_iso() -> str:
     have a fixed-width format and sort correctly under lexicographic
     comparison.
     """
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
 def detect_workspace_root(start: Path | None = None) -> Path:

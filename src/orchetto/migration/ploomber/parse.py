@@ -407,9 +407,7 @@ def _parse_spec(spec_file: Path, project_root: Path) -> PloomberDAG:
             if isinstance(value, dict):
                 raw_entries.append((str(key), value))
 
-    tasks = tuple(
-        _build_task(name, raw, env_params, missing_params) for name, raw in raw_entries
-    )
+    tasks = tuple(_build_task(name, raw, env_params, missing_params) for name, raw in raw_entries)
 
     # Deduplicate parse notes while preserving order.
     notes = tuple(dict.fromkeys(missing_params))

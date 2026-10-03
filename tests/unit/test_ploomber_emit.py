@@ -103,9 +103,7 @@ class TestEmitVariant:
 
 class TestMigratePloomberEndToEnd:
     def test_basic(self, tmp_path: Path) -> None:
-        outcome = migrate_ploomber(
-            FIXTURES / "basic", tmp_path / "out"
-        )
+        outcome = migrate_ploomber(FIXTURES / "basic", tmp_path / "out")
         assert len(outcome.results) == 1
         dag, pipeline, report, result = outcome.results[0]
         assert pipeline.name == "default"

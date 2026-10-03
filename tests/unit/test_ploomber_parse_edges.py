@@ -169,8 +169,7 @@ class TestParamEdgeCases:
     def test_unresolvable_param_reported_and_dropped(self, tmp_path: Path) -> None:
         write_spec(
             tmp_path,
-            "a:\n  source: s.py\n  product: out/x.csv\n"
-            "  params:\n    bad: ${nope}\n",
+            "a:\n  source: s.py\n  product: out/x.csv\n  params:\n    bad: ${nope}\n",
         )
         dag = parse_ploomber_project(tmp_path).dags[0]
         assert dag.tasks[0].params == {}

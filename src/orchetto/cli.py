@@ -792,9 +792,7 @@ def migrate_ploomber(
         raise typer.Exit(code=1) from exc
 
     if not outcome.reports:
-        typer.secho(
-            "No variants matched the --only filter.", fg=typer.colors.RED, err=True
-        )
+        typer.secho("No variants matched the --only filter.", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
     for report in outcome.reports:
@@ -1187,11 +1185,11 @@ def _is_child_alive(pid_file: Path) -> bool:
         return False
     try:
         pid = int(pid_file.read_text().strip())
-    except (ValueError, OSError):
+    except ValueError, OSError:
         return False
     try:
         os.kill(pid, 0)
-    except (ProcessLookupError, PermissionError, OSError):
+    except ProcessLookupError, PermissionError, OSError:
         return False
     return True
 

@@ -196,8 +196,7 @@ class MigrationReport:
                 "manual": self.count(SEV_MANUAL),
             },
             "entries": [
-                {"severity": e.severity, "code": e.code, "message": e.message}
-                for e in self.entries
+                {"severity": e.severity, "code": e.code, "message": e.message} for e in self.entries
             ],
         }
 

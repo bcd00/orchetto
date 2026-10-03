@@ -25,7 +25,7 @@ import dataclasses
 import os
 import secrets
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +72,7 @@ def generate_run_id(now: datetime | None = None) -> str:
         A filesystem-safe run id string.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     ts = now.strftime("%Y-%m-%dT%H-%M-%SZ")
     suffix = secrets.token_hex(_SUFFIX_LEN // 2)
     if len(suffix) < _SUFFIX_LEN:
@@ -106,7 +106,7 @@ def detect_git_commit(workspace_root: Path | None = None) -> str | None:
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return None
     if result.returncode != 0:
         return None

@@ -112,9 +112,7 @@ def migrate_ploomber(
         if only is not None and dag.name != only:
             continue
         pipeline, report = map_dag(dag, pipeline_name=name)
-        result = emit_variant(
-            dag, pipeline, report, root, out_dir, force=force
-        )
+        result = emit_variant(dag, pipeline, report, root, out_dir, force=force)
         reports.append(report)
         results.append((dag, pipeline, report, result))
 
@@ -125,9 +123,7 @@ def _no_spec_error(root: Path) -> Exception:
     """Build the error raised when no Ploomber spec files are found."""
     from orchetto.errors import MigrationParseError
 
-    return MigrationParseError(
-        f"No Ploomber spec files (pipeline*.yaml) found under {root}."
-    )
+    return MigrationParseError(f"No Ploomber spec files (pipeline*.yaml) found under {root}.")
 
 
 def _variant_error(only: str, available: str) -> Exception:

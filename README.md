@@ -1,6 +1,11 @@
 <div align="center">
 
-![orchetto logo](docs/assets/orchetto.png)
+![orchetto logo](https://raw.githubusercontent.com/bcd00/orchetto/main/docs/assets/orchetto.png)
+
+[![CI](https://github.com/bcd00/orchetto/actions/workflows/ci.yml/badge.svg)](https://github.com/bcd00/orchetto/actions/workflows/ci.yml)
+[![PyPI - Version](https://img.shields.io/pypi/v/orchetto)](https://pypi.org/project/orchetto/)
+![Supported Python versions](https://img.shields.io/badge/python-3.14%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 </div>
 
@@ -164,13 +169,16 @@ orchetto --module pipeline.py run --force
 
 A `Makefile` wraps the standard `uv run` invocations:
 
-```bash
-make format   # ruff format . && ruff check --fix .
-make lint     # ruff check . && ty check .
-make test     # pytest
-make coverage # pytest with coverage report
-make check    # lint + coverage (default pre-finish gate)
-```
+| Command | What it does |
+|---|---|
+| `make format` | `ruff format .` + `ruff check --fix .` |
+| `make lint` | `ruff check .` + `ty check .` |
+| `make test` | `pytest` |
+| `make coverage` | `pytest` with coverage, writes `coverage.xml` |
+| `make check` | `lint` + `coverage` — the default gate |
+
+See [`CONTRIBUTING.md`](https://github.com/bcd00/orchetto/blob/main/CONTRIBUTING.md)
+for the full contributor guide.
 
 ## Project layout
 
@@ -195,7 +203,7 @@ tests/
   unit/                unit tests for each module
   integration/         end-to-end integration tests
   fixtures/            sample pipeline definitions
-adr/                   architecture decision records and project plan
+adr/                   architecture decision records and roadmap
 ```
 
 ## The `.orchetto/` directory
@@ -213,5 +221,9 @@ All pipeline state is stored under `.orchetto/` in the workspace root:
 
 ## Further reading
 
-See [`adr/plan.md`](adr/plan.md) for the full project plan and architecture
-decisions across all implementation phases.
+- [`docs/ploomber-migration.md`](https://github.com/bcd00/orchetto/blob/main/docs/ploomber-migration.md)
+  — converting Ploomber projects.
+- [`CHANGELOG.md`](https://github.com/bcd00/orchetto/blob/main/CHANGELOG.md)
+  — release history.
+- [`CONTRIBUTING.md`](https://github.com/bcd00/orchetto/blob/main/CONTRIBUTING.md)
+  — development set-up and conventions.

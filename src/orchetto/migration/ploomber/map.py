@@ -105,8 +105,7 @@ def _infer_kind(task: PloomberTask, report: MigrationReport) -> str | None:
             report.add(
                 SEV_MANUAL,
                 "unsupported-task",
-                f"task {task.name!r}: class {cls!r} has no orchetto equivalent; "
-                f"step skipped",
+                f"task {task.name!r}: class {cls!r} has no orchetto equivalent; step skipped",
             )
             return None
         if base in _NOTEBOOK_CLASSES or base.startswith("NotebookRunner"):
@@ -358,8 +357,7 @@ def map_dag(
             report.add(
                 SEV_MANUAL,
                 "wildcard-upstream",
-                f"task {task.name!r}: dynamic upstream cannot be resolved "
-                f"statically; step skipped",
+                f"task {task.name!r}: dynamic upstream cannot be resolved statically; step skipped",
             )
             continue
         kinds[task.name] = kind
@@ -425,8 +423,7 @@ def map_dag(
                 report.add(
                     SEV_MANUAL,
                     "missing-upstream-product",
-                    f"task {task.name!r}: upstream {ref!r} has no mappable product; "
-                    f"input dropped",
+                    f"task {task.name!r}: upstream {ref!r} has no mappable product; input dropped",
                 )
 
         outputs = dict(asset_of.get(task.name, {}))

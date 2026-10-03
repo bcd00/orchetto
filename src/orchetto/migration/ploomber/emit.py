@@ -201,8 +201,10 @@ def generate_pipeline_source(
         imports.add("param")
 
     used = [name for name in _IMPORT_ORDER if name in imports]
-    import_line = "from orchetto import Pipeline, " + ", ".join(used) if used else (
-        "from orchetto import Pipeline"
+    import_line = (
+        "from orchetto import Pipeline, " + ", ".join(used)
+        if used
+        else ("from orchetto import Pipeline")
     )
 
     header = _HEADER.format(
@@ -217,7 +219,7 @@ def generate_pipeline_source(
         import_line,
         "",
         "pipeline = Pipeline(",
-        f'    name={_repr_str(pipeline.name)},',
+        f"    name={_repr_str(pipeline.name)},",
     ]
     if pipeline.steps:
         lines.append("    steps=[")
@@ -292,7 +294,7 @@ def emit_client_stubs(out_dir: Path, pipeline: Any, report: MigrationReport) -> 
         "Replace ``get_connection()`` with a real DBAPI-2.0 connection factory\n"
         "for the migrated step.\n"
         '"""\n\n\ndef get_connection():\n'
-        '    raise NotImplementedError(\n'
+        "    raise NotImplementedError(\n"
         '        "Fill in the connection factory migrated from the Ploomber client"\n'
         "    )\n"
     )

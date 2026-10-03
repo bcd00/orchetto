@@ -61,8 +61,7 @@ class TestClientInference:
     def test_task_level_client_duckdb_beats_fallback(self, tmp_path: Path) -> None:
         spec = tmp_path / "pipeline.yaml"
         spec.write_text(
-            "t:\n  class: SQLScript\n  source: sql/x.sql\n"
-            "  client: db/duck.py\n  product: out/x\n"
+            "t:\n  class: SQLScript\n  source: sql/x.sql\n  client: db/duck.py\n  product: out/x\n"
         )
         dag = parse_ploomber_project(tmp_path).dags[0]
         pipeline, _report = map_dag(dag)
@@ -97,9 +96,7 @@ class TestTaskListForm:
 
     def test_list_form_source_only_name(self, tmp_path: Path) -> None:
         spec = tmp_path / "pipeline.yaml"
-        spec.write_text(
-            "tasks:\n  - source: scripts/only_source.py\n    product: out/x.csv\n"
-        )
+        spec.write_text("tasks:\n  - source: scripts/only_source.py\n    product: out/x.csv\n")
         dag = parse_ploomber_project(tmp_path).dags[0]
         assert dag.tasks[0].name == "only_source"
 
