@@ -53,9 +53,14 @@ On [pypi.org](https://pypi.org):
    - **Owner:** `bcd00`
    - **Repository:** `orchetto`
    - **Workflow:** `release.yml` (the filename, not the display name)
-   - **Environment:** leave empty (this workflow does not use a GitHub
-     environment)
+   - **Environment:** `pypi` (must match the `environment:` field on the
+     workflow's publish job)
 3. Save. Now pushing a `v*` tag is authorised to publish `orchetto`.
+4. Protect the gate: on GitHub, **Settings → Environments → `pypi`**
+   (the environment is created on the first workflow run) → **Required
+   reviewers** → add yourself. Every publish then waits for an explicit
+   human approval — a stray tag or a compromised maintainer token cannot
+   ship a release on its own.
 
 > Because the project does not exist on PyPI yet, the first successful
 > workflow run will *create* the project and claim the name.

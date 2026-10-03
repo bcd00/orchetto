@@ -15,8 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # v10.2.0, SHA-pinned (setup-uv has no floating major tags past v7)
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
 
       - name: Build sdist and wheel
         run: uv build
@@ -30,6 +31,14 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    # Human approval gate: the "pypi" environment must be protected with
+    # required reviewers (see docs/publishing.md), so a pushed tag cannot
+    # publish to PyPI without an explicit maintainer approval.
+    environment: pypi
+    permissions:
+      # The only permission Trusted Publishing needs: mint the short-lived
+      # OIDC token. No long-lived secrets are stored in this repository.
+      id-token: write
     steps:
       - name: Download distribution artefacts
         uses: actions/download-artifact@v8
@@ -37,8 +46,9 @@ jobs:
           name: dist
           path: dist/
 
+      # SHA-pinned to the head of release/v1 (2026-10); update deliberately.
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33
 
   github-release:
     needs: publish
