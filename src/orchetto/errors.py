@@ -34,3 +34,11 @@ class StorageError(PipelineError):
 
 class LoaderError(PipelineError):
     """Raised when loading a pipeline definition from a module fails."""
+
+
+class MigrationError(PipelineError):
+    """Raised when a migration from a foreign pipeline format fails."""
+
+
+class MigrationParseError(MigrationError):
+    """Raised when a foreign pipeline format cannot be parsed during migration."""

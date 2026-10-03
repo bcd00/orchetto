@@ -1,0 +1,19 @@
+# Relation-products fixture: SQL tasks whose products are database
+# relations rather than files (Ploomber SQLRelation-style).  The relation
+# product forms are not representable as orchetto file assets yet, so the
+# migration drops those outputs with a manual-action entry.  The task-level
+# client hints at sqlite, so the connection string is inferred directly.
+create_table:
+  class: SQLScript
+  source: sql/create.sql
+  client: db/sqlite_client.py
+  product:
+    table: [public, my_table]
+
+fill_table:
+  class: SQLScript
+  source: sql/fill.sql
+  client: db/sqlite_client.py
+  product:
+    table: [public, my_table]
+  upstream: [create_table]

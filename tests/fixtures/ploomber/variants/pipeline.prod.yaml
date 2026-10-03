@@ -1,0 +1,11 @@
+# Variants fixture: base pipeline + a prod profile with its own env file.
+etl:
+  source: scripts/etl.py
+  product: out/${out_name}.csv
+  params:
+    threshold: ${threshold}
+
+report:
+  source: scripts/report.py
+  product: out/report.csv
+  upstream: [etl]

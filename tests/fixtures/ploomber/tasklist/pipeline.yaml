@@ -1,0 +1,9 @@
+# Tasks-list-form fixture: tasks declared under a `tasks:` key as a list.
+# Also exercises name inference from source and shell/params mix.
+tasks:
+  - source: scripts/step_one.py
+    product: out/one.csv
+  - name: second
+    source: scripts/step_two.py
+    product: out/two.csv
+    upstream: [step_one]

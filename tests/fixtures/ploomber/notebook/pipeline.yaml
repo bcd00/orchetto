@@ -1,0 +1,14 @@
+# Notebook fixture: one .ipynb NotebookRunner and one py:percent script
+# notebook, chained.
+fetch:
+  class: NotebookRunner
+  source: notebooks/fetch.ipynb
+  product:
+    nb: out/notebooks/fetch.ipynb
+    data: out/data/fetched.csv
+
+analyze:
+  class: NotebookRunner
+  source: notebooks/analyze.pct.py
+  product: out/notebooks/analyze.ipynb
+  upstream: [fetch]

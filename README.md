@@ -39,6 +39,12 @@ diffing built in.
   index consistency, and detects orphaned directories and stale PID files.
 - **Clean-up commands** — `orchetto clean cache` and `orchetto clean runs`
   with `--dry-run`, `--keep N`, and `--status` filters.
+- **Ploomber migration** — `orchetto migrate ploomber <project>` converts
+  Ploomber `pipeline.yaml` projects (Python/Bash/SQL/notebook tasks,
+  sub-products, env params, profile variants) into runnable orchetto
+  pipelines with a migration report. Requires the optional `migrate` extra
+  (`pip install "orchetto[migrate]"`). See
+  [`docs/ploomber-migration.md`](docs/ploomber-migration.md).
 
 ## Requirements
 
@@ -140,6 +146,10 @@ orchetto --module pipeline.py run --force
 | `orchetto clean cache` | Remove step cache records (`--dry-run` available) |
 | `orchetto clean runs` | Remove old run directories (`--keep N`, `--status`, `--dry-run`) |
 
+| Command | Description |
+|---|---|
+| `orchetto migrate ploomber <path>` | Convert a Ploomber project to orchetto (`--output`, `--only`, `--name`, `--dry-run`, `--force`) |
+
 ### Run options
 
 | Option | Description |
@@ -179,7 +189,8 @@ src/orchetto/
   runtime_api/         in-step runtime API (load, save, input_path, output_path)
   validation/          validator protocol and built-in validators
   inspect/             graph views, run diffing, summarisation
-  console/             console event renderer
+  migration/           foreign-format migrations (ploomber/)
+console/               console event renderer
 tests/
   unit/                unit tests for each module
   integration/         end-to-end integration tests

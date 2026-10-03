@@ -1,0 +1,26 @@
+# Unsupported constructs fixture: unknown task class, wildcard upstream,
+# and an Email task.
+good:
+  source: scripts/good.py
+  product: out/data/good.csv
+
+unknown_task:
+  class: SuperCustomTask
+  source: scripts/custom.py
+  product: out/data/custom.csv
+
+downstream:
+  source: scripts/downstream.py
+  product: out/data/downstream.csv
+  upstream: [unknown_task]
+
+wildcard:
+  source: scripts/wildcard.py
+  product: out/data/wildcard.csv
+  upstream: ["{prefix}_*"]
+
+notify:
+  class: Email
+  source: null
+  product: null
+  upstream: [good]

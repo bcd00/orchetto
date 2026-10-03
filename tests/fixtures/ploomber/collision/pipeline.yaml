@@ -1,0 +1,10 @@
+# Collision fixture: two tasks with identical product filenames in
+# different directories → deterministic asset-name suffixing.
+clean_a:
+  source: scripts/a.py
+  product: out/dir1/cleaned.csv
+
+clean_b:
+  source: scripts/b.py
+  product: out/dir2/cleaned.csv
+  upstream: [clean_a]

@@ -1,0 +1,15 @@
+# Minimal Ploomber project: three .py script tasks with file products,
+# linear upstream chain (exercises the top-level dotted spec style).
+ingest:
+  source: src/ingest.py
+  product: out/data/cleaned.csv
+
+clean:
+  source: src/clean.py
+  product: out/data/features.parquet
+  upstream: [ingest]
+
+report:
+  source: src/report.py
+  product: out/report/summary.csv
+  upstream: [clean]

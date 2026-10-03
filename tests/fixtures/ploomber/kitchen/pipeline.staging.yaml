@@ -1,0 +1,45 @@
+# Kitchen-sink fixture: a realistic multi-variant Ploomber project with
+# mixed task types, env-paramized products, sub-products, a directory
+# product, and params.  Covers the union of common real-world layouts.
+config:
+  source: null
+
+extract:
+  source: src/extract.py
+  product: out/raw/${dataset}.csv
+
+prepare:
+  source: src/prepare.py
+  product:
+    cleaned: out/data/${dataset}_cleaned.parquet
+    stats: out/data/${dataset}_stats.json
+  upstream: [extract]
+  params:
+    threshold: ${threshold}
+    dataset: ${dataset}
+
+train:
+  class: NotebookRunner
+  source: notebooks/train.pct.py
+  product: out/notebooks/train.ipynb
+  upstream: [prepare]
+  params:
+    epochs: 10
+
+publish:
+  class: ShellScript
+  source: scripts/publish.sh
+  product: out/dist/
+  upstream: [train]
+
+aggregate_sql:
+  class: SQLScript
+  source: sql/aggregate.sql
+  client: db/duck_client.py
+  product: out/agg
+  upstream: [prepare]
+
+email_when_done:
+  class: Email
+  source: null
+  upstream: [publish]

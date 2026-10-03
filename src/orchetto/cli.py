@@ -18,6 +18,7 @@ Commands:
 * ``orchetto doctor`` — workspace health checks
 * ``orchetto clean cache`` — remove step cache records
 * ``orchetto clean runs`` — remove old run directories
+* ``orchetto migrate ploomber <path>`` — migrate a Ploomber project
 
 The ``--module`` option is global and must be supplied before the subcommand.
 It can also be passed per-command to ``run``.
@@ -73,6 +74,14 @@ clean_app = typer.Typer(
     add_completion=False,
 )
 app.add_typer(clean_app, name="clean")
+
+migrate_app = typer.Typer(
+    name="migrate",
+    help="Migrate foreign pipeline formats to orchetto.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(migrate_app, name="migrate")
 
 
 @app.callback()
@@ -709,6 +718,100 @@ def diff_run(
 
     diff = diff_runs(paths, run_a, run_b, record_a, record_b)
     typer.echo(render_run_diff(diff))
+
+
+# ---------------------------------------------------------------------------
+# Migration commands
+# ---------------------------------------------------------------------------
+
+
+@migrate_app.command("ploomber")
+def migrate_ploomber(
+    project_root: Annotated[
+        Path,
+        typer.Argument(help="Path to the Ploomber project directory."),
+    ],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Destination directory (default: a sibling '<name>-orchetto' directory).",
+        ),
+    ] = None,
+    only: Annotated[
+        str | None,
+        typer.Option("--only", help="Migrate only the variant with this profile name."),
+    ] = None,
+    name: Annotated[
+        str | None,
+        typer.Option("--name", help="Override the generated pipeline name."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show the migration report without writing files."),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite existing generated files."),
+    ] = False,
+) -> None:
+    """Migrate a Ploomber project (pipeline.yaml DAG) to orchetto.
+
+    Generates a runnable orchetto pipeline definition file, copies task
+    sources, and prints a migration report.  Requires the optional
+    ``migrate`` extra: pip install orchetto\\[migrate].
+
+    Examples:
+
+    \b
+        # preview the migration report without writing files
+        orchetto migrate ploomber path/to/project --dry-run
+        # migrate to a sibling '<name>-orchetto' directory
+        orchetto migrate ploomber path/to/project
+        # migrate one variant with an explicit output and name
+        orchetto migrate ploomber path/to/project -o out --only prod -n my-pipeline
+
+    See docs/ploomber-migration.md for the full guide.
+    """
+    from orchetto.errors import MigrationError, MigrationParseError
+    from orchetto.migration.ploomber import format_report
+    from orchetto.migration.ploomber import migrate_ploomber as run_migration
+
+    try:
+        outcome = run_migration(
+            project_root,
+            output,
+            only=only,
+            name=name,
+            dry_run=dry_run,
+            force=force,
+        )
+    except (MigrationParseError, MigrationError) as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    if not outcome.reports:
+        typer.secho(
+            "No variants matched the --only filter.", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(code=1)
+
+    for report in outcome.reports:
+        typer.echo(format_report(report, dry_run=dry_run))
+        typer.echo()
+
+    if not dry_run:
+        files = sorted({result.pipeline_file for _, _, _, result in outcome.results})
+        typer.secho("Migrated project written:", fg=typer.colors.GREEN)
+        for pipeline_file in files:
+            typer.echo(f"  {pipeline_file}")
+        manual = sum(report.count("manual") for report in outcome.reports)
+        if manual:
+            typer.secho(
+                f"{manual} manual action(s) required – see migration-report.json",
+                fg=typer.colors.YELLOW,
+            )
 
 
 # ---------------------------------------------------------------------------

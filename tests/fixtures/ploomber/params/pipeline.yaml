@@ -1,0 +1,8 @@
+# Params fixture: env.yaml params substituted into task params and source
+# references via ${param}.
+etl:
+  source: scripts/etl.py
+  product: out/${out_name}.csv
+  params:
+    threshold: ${threshold}
+    name: ${name}

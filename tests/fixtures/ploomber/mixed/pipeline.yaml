@@ -1,0 +1,26 @@
+# Mixed-type fixture: shell, callable, sql (with sqlite client), params.
+config:
+  source: null
+
+ingest:
+  class: ShellScript
+  source: scripts/ingest.sh
+  product: out/data/raw.csv
+
+transform:
+  class: SQLScript
+  source: sql/transform.sql
+  product: out/data/transformed
+  upstream: [ingest]
+  client: db/clients.py
+
+aggregate:
+  class: PythonCallable
+  source: tasks.aggregate:aggregate
+  product: out/data/aggregate.csv
+  upstream: [transform]
+  params:
+    threshold: 0.9
+    label: default
+    retries: 3
+    strict: false
