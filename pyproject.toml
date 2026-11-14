@@ -81,11 +81,11 @@ packages = ["src/orchetto"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "src/orchetto",
-    "tests",
-    "docs/assets/orchetto.png",
-    "README.md",
-    "LICENSE",
+    "/src/orchetto",
+    "/tests",
+    "/docs/assets/orchetto.png",
+    "/README.md",
+    "/LICENSE",
 ]
 exclude = [
     "playground",
