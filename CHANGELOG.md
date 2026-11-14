@@ -43,6 +43,9 @@ Initial release.
 
 ### Fixed
 
+- `duckdb` is pinned to `1.5.6`, which publishes CPython 3.14 wheels.  The
+  previous `1.3.2` pin predates 3.14, so installation compiled duckdb from
+  source for roughly 15 minutes on machines without a cached build.
 - `--param` overrides are now coerced to the types declared by `param.int()`,
   `param.float()`, `param.bool()`, and `param.string()`, so step scripts
   receive properly typed values instead of raw strings.  Previously the
