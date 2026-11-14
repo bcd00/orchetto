@@ -932,6 +932,229 @@ def test_doctor_finds_stale_pid(
 
 
 # ---------------------------------------------------------------------------
+# Run parameter validation and coercion
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def param_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A pipeline with a real Python step that asserts a typed int param."""
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "data.json").write_text('{"value": 42}')
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "check.py").write_text(
+        "import sys\n"
+        "from orchetto.runtime_api import ctx, save\n"
+        "n = ctx.params['n']\n"
+        "if not isinstance(n, int) or isinstance(n, bool):\n"
+        "    print(f'BAD-TYPE {n!r}', file=sys.stderr)\n"
+        "    sys.exit(3)\n"
+        "save('params.checked', {'n': n})\n"
+    )
+    pf = tmp_path / "param_pipeline.py"
+    pf.write_text(
+        "from orchetto import Pipeline, external, param, python_step\n"
+        "pipeline = Pipeline(\n"
+        "    name='param_pipeline',\n"
+        "    external_assets=[external('raw.data', 'data.json')],\n"
+        "    steps=[\n"
+        "        python_step('check',\n"
+        "                    source='scripts/check.py',\n"
+        "                    inputs={'raw': 'raw.data'},\n"
+        "                    outputs={'out': 'params.checked'},\n"
+        "                    params={'n': param.int(default=1)}),\n"
+        "    ],\n"
+        ")\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    return pf
+
+
+def test_run_param_override_reaches_script_typed(runner: CliRunner, param_pipeline: Path) -> None:
+    """Overrides reach the step script coerced to the declared ParamDef type.
+
+    Regression for ``--param min_orders=5`` crashing with ``int >= str``:
+    the CLI passes raw strings, the engine must coerce to ``param.int()``.
+    """
+    result = runner.invoke(app, ["--module", str(param_pipeline), "run", "check", "--param", "n=2"])
+    assert result.exit_code == 0, result.output
+    assert "BAD-TYPE" not in result.output
+    assert "success" in result.output
+
+
+def test_run_param_mistype_rejected_before_run(runner: CliRunner, param_pipeline: Path) -> None:
+    """A value that cannot be coerced exits with code 2 before a run starts."""
+    result = runner.invoke(
+        app, ["--module", str(param_pipeline), "run", "check", "--param", "n=abc"]
+    )
+    assert result.exit_code == 2, result.output
+    assert "expects int" in result.output
+
+    # The pipeline also coerces fine when the value is valid for the type.
+    ok = runner.invoke(app, ["--module", str(param_pipeline), "run", "check", "--param", "n=10"])
+    assert ok.exit_code == 0, ok.output
+
+
+def test_run_unknown_param_rejected(runner: CliRunner, exec_pipeline_file: Path) -> None:
+    """An unknown --param key exits with code 2 instead of silently no-oping."""
+    result = runner.invoke(
+        app, ["--module", str(exec_pipeline_file), "run", "copy", "--param", "bogus=1"]
+    )
+    assert result.exit_code == 2, result.output
+    assert "Unknown parameter 'bogus'" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Error-message polish
+# ---------------------------------------------------------------------------
+
+
+def test_failed_run_has_no_bare_error_line(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed run does not print a bare ``Error: `` with an empty message."""
+    (tmp_path / "pyproject.toml").write_text("")
+    pf = tmp_path / "fail_pipeline.py"
+    pf.write_text(
+        "from orchetto import Pipeline, bash\n"
+        "pipeline = Pipeline(\n"
+        "    name='fail_pipeline',\n"
+        "    steps=[\n"
+        "        bash('boom', command='exit 1', outputs={'o': 'x.failed'}),\n"
+        "    ],\n"
+        ")\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["--module", str(pf), "run", "boom"])
+    assert result.exit_code == 1, result.output
+    # The generic exception handler must not swallow the deliberate
+    # typer.Exit and print ``Error: `` with nothing after it.
+    assert "Error: \n" not in result.output, result.output
+
+
+def test_invalid_module_has_no_duplicate_error_lines(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A module-load failure inside a child run reports the error once."""
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["--module", str(tmp_path / "nope.py"), "run", "target"])
+    assert result.exit_code == 1
+    assert "Error: " in result.output
+    # One meaningful message, no empty follow-up line.
+    assert "Error: \n" not in result.output, result.output
+
+
+# ---------------------------------------------------------------------------
+# Detached child process wiring
+# ---------------------------------------------------------------------------
+
+
+def test_detached_child_gets_absolute_module_path(
+    runner: CliRunner, exec_pipeline_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--detach passes an absolute module path to the spawned child.
+
+    Regression: the child runs with ``cwd=workspace_root``, so a relative
+    module path resolved against the wrong directory and every run crashed
+    before starting.
+    """
+    import subprocess
+
+    captured: dict[str, list[str]] = {}
+
+    class _FakeProc:
+        """Minimal Popen stand-in usable by the spawn and by `git rev-parse`."""
+
+        pid = 999999
+        args = ["fake"]
+
+        def __enter__(self) -> _FakeProc:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def communicate(self, input: object = None, timeout: object = None) -> tuple[str, str]:
+            return ("", "")
+
+        def poll(self) -> int:
+            return 1
+
+        def wait(self, timeout: object = None) -> int:
+            return 1
+
+        def kill(self) -> None:
+            return None
+
+    def _fake_popen(cmd: list[str], **kwargs: object) -> _FakeProc:
+        captured["cmd"] = list(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+    # Pass the module path exactly as the playground README does: relative.
+    result = runner.invoke(app, ["--module", "exec_pipeline.py", "run", "copy", "--detach"])
+    assert result.exit_code == 0, result.output
+
+    cmd = captured["cmd"]
+    module_arg = cmd[cmd.index("--module") + 1]
+    assert Path(module_arg).is_absolute(), cmd
+    assert Path(module_arg).exists(), cmd
+    # The child must also receive the target and internal run id.
+    assert "copy" in cmd
+    assert "--internal-run-id" in cmd
+
+
+def test_logs_surfaces_detached_log_for_crashed_child(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchetto logs` shows detached.log when a child died before any step.
+
+    Regression: a detached run that crashed during startup left `orchetto
+    logs` with nothing but a bare status, the real cause buried on disk.
+    """
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    from orchetto.cli import _mark_child_failed
+    from orchetto.runtime import create_run
+    from orchetto.storage import setup_storage
+
+    paths = setup_storage()
+    run_ctx = create_run(paths, "detached_demo", targets=[])
+    run_id = run_ctx.record.run_id
+    (paths.run_dir(run_id) / "detached.log").write_text(
+        "Error: Pipeline module not found: 'pipeline.py'.\nError:\n"
+    )
+    _mark_child_failed(paths, run_id, "Pipeline module not found: 'pipeline.py'.")
+
+    result = runner.invoke(app, ["logs", run_id])
+    assert result.exit_code == 0, result.output
+    assert "Detached child output" in result.output
+    assert "Pipeline module not found" in result.output
+
+
+def test_logs_does_not_surface_detached_log_for_ran_steps(
+    runner: CliRunner, exec_pipeline_file: Path, tmp_path: Path
+) -> None:
+    """When the run has step events, detached.log is not duplicated."""
+    result = runner.invoke(app, ["--module", str(exec_pipeline_file), "run", "copy"])
+    assert result.exit_code == 0, result.output
+
+    runs_dir = tmp_path / ".orchetto" / "runs"
+    run_dir = [d for d in runs_dir.iterdir() if d.is_dir()][0]
+    (run_dir / "detached.log").write_text("should not be shown\n")
+
+    run_id = run_dir.name
+    logs = runner.invoke(app, ["logs", run_id])
+    assert logs.exit_code == 0, logs.output
+    assert "Detached child output" not in logs.output
+    assert "should not be shown" not in logs.output
+
+
+# ---------------------------------------------------------------------------
 # Package / version checks (moved from tests/test_placeholder.py)
 # ---------------------------------------------------------------------------
 

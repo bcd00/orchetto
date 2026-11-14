@@ -36,6 +36,7 @@ from orchetto.model.run import (
 )
 from orchetto.model.validation import FAIL, PASS, WARN
 from orchetto.runtime.context import StepContext, write_step_context
+from orchetto.runtime.params import coerce_step_params
 from orchetto.runtime.planner import STATUS_BLOCKED, STATUS_CACHED, STATUS_PENDING, ExecutionPlan
 from orchetto.storage.artefacts import create_artefact_version_dir, get_latest_artefact
 from orchetto.storage.events import append_event
@@ -479,11 +480,13 @@ def _execute_single_step(
         version_dir = create_artefact_version_dir(paths, asset_name, run_id)
         outputs[asset_name] = str(version_dir)
 
-    # Build and serialize step context.
+    # Build and serialize step context.  Param overrides supplied by the
+    # CLI arrive as strings; coerce them to the types declared by this
+    # step's ParamDefs so scripts receive properly typed values.
     ctx = StepContext(
         run_id=run_id,
         step_name=step.name,
-        params=dict(params) if params else {},
+        params=coerce_step_params(step, params),
         inputs=inputs,
         outputs=outputs,
         orchetto_dir=str(paths.pipeline_root),

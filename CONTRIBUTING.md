@@ -42,7 +42,8 @@ pull request (CI runs the same gate).
 src/orchetto/        package sources (see README for the module map)
 tests/
   unit/              unit tests, one module per package area
-  integration/       end-to-end tests
+  integration/       end-to-end tests (in-process via CliRunner)
+  e2e/               real-subprocess CLI tests against the playground project
   fixtures/          sample pipeline definitions
 adr/                 architecture decision records
 docs/                user-facing documentation

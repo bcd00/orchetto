@@ -39,8 +39,11 @@ activation is needed.
 
 - Do not invoke `ruff`, `ty`, or `pytest` directly; prefer the Makefile targets
   so the command set stays in sync with `pyproject.toml` configuration.
-- Tests live in `tests/unit/` and `tests/integration/`; add tests alongside any
-  behaviour change. A failing run is not "done".
+- Tests live in `tests/unit/`, `tests/integration/`, and `tests/e2e/`; add
+  tests alongside any behaviour change. `tests/e2e/` runs the real CLI via
+  `python -m orchetto` subprocesses against the playground project — these
+  are slow but user-shaped; prefer unit tests for logic and reserve e2e for
+  CLI/user-facing workflows. A failing run is not "done".
 - Version numbers are managed in `pyproject.toml` only
   (`uv version <x.y.z>`); `orchetto.__version__` reads installed package
   metadata, so never hardcode a version string elsewhere.

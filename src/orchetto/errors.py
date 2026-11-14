@@ -28,6 +28,10 @@ class ValidationError(PipelineError):
     """Raised when a data-quality validator reports a failure."""
 
 
+class ParamError(PipelineError):
+    """Raised when run-level parameter overrides are invalid for the pipeline."""
+
+
 class StorageError(PipelineError):
     """Raised when reading or writing ``.orchetto/`` state fails."""
 

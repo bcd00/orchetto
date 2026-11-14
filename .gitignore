@@ -1,5 +1,10 @@
 # orchetto local state
+.orchetto/
 .pipeline/
+
+# Local secret files
+.env
+.env.*
 
 ### VisualStudioCode template
 .vscode/*

@@ -33,5 +33,5 @@ jobs:
       - name: Lint and type-check
         run: make lint
 
-      - name: Tests with coverage
+      - name: Tests (unit, integration, e2e playground) with coverage
         run: make coverage

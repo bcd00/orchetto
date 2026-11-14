@@ -209,11 +209,12 @@ def run(
     With --detach, spawns a background child process and returns immediately
     with the run id.
     """
-    from orchetto.errors import PipelineError
+    from orchetto.errors import ParamError, PipelineError
     from orchetto.graph import build_graphs
     from orchetto.model.defs import validate_pipeline_def
     from orchetto.model.run import MODE_BUILD, MODE_CHANGED_ONLY, MODE_EXCLUSIVE, MODE_FORCE
     from orchetto.runtime import generate_run_id, make_cache_check, make_input_check, plan_execution
+    from orchetto.runtime.params import validate_run_params
     from orchetto.storage import setup_storage
 
     # Use per-command --module if provided, otherwise fall back to global.
@@ -225,6 +226,11 @@ def run(
             err=True,
         )
         raise typer.Exit(code=2)
+
+    # Resolve to an absolute path: the detached child runs with its working
+    # directory set to the workspace root, so a relative module path would
+    # resolve against the wrong directory there.
+    mod = mod.resolve()
 
     run_id = internal_run_id if internal_run_id is not None else generate_run_id()
 
@@ -249,6 +255,14 @@ def run(
 
         targets = [target] if target else []
         parsed_params = _parse_params(params)
+
+        # Fail fast on unknown or mistyped parameter overrides before any
+        # run state is created.
+        try:
+            validate_run_params(pipeline, parsed_params)
+        except ParamError as exc:
+            typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2) from exc
 
         # Build cache check for modes that use caching.
         # MODE_FORCE skips cache entirely (all steps re-executed).
@@ -358,6 +372,15 @@ def run(
         if record.status in ("failed", "cancelled"):
             raise typer.Exit(code=1)
 
+    except typer.Exit as exc:
+        # Deliberate early exit (module load failure, invalid params, or a
+        # run that finished failed/cancelled).  The reason was already
+        # printed; re-raise without the generic handler appending a bare,
+        # empty ``Error: `` line.  Child runs must still be marked failed so
+        # their records do not stay "pending" forever.
+        if internal_run_id is not None:
+            _mark_child_failed(paths, run_id, str(exc) or "run exited non-zero")
+        raise
     except PipelineError as exc:
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
         if internal_run_id is not None:
@@ -406,6 +429,36 @@ def status(
             typer.echo(f"    {step_name}: {step_status}")
 
 
+def _show_detached_output(paths: Any, run_id: str, events: list[dict[str, Any]]) -> None:
+    """Print the detached child's output when it died before executing a step.
+
+    When a detached run crashes during startup (e.g. the module cannot be
+    loaded, or a spawned child lost its CWD), the event stream holds no
+    step activity and ``orchetto logs`` would show nothing useful — the
+    actual error lives in ``detached.log``.  Surface it here.
+    """
+    from orchetto.errors import PipelineError
+    from orchetto.storage import load_run_record
+
+    if any(str(e.get("type", "")).startswith("step_") for e in events):
+        return
+    detached_log = paths.run_dir(run_id) / "detached.log"
+    if not detached_log.exists():
+        return
+    try:
+        record = load_run_record(paths, run_id)
+    except PipelineError:
+        return
+    if record.status not in ("failed", "cancelled"):
+        return
+    content = detached_log.read_text(encoding="utf-8", errors="replace").strip()
+    if not content:
+        return
+    typer.echo()
+    typer.secho("Detached child output (detached.log):", fg=typer.colors.YELLOW, err=True)
+    typer.echo(content)
+
+
 @app.command()
 def logs(
     run_id: Annotated[str, typer.Argument(help="Run id whose logs to display.")],
@@ -433,6 +486,7 @@ def logs(
     if not follow:
         events = read_events(paths, run_id)
         replay_events(events)
+        _show_detached_output(paths, run_id, events)
         return
 
     _tail_events(events_file)
