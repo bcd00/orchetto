@@ -3,7 +3,7 @@
 ![orchetto logo](https://raw.githubusercontent.com/bcd00/orchetto/main/docs/assets/orchetto.png)
 
 [![CI](https://github.com/bcd00/orchetto/actions/workflows/ci.yml/badge.svg)](https://github.com/bcd00/orchetto/actions/workflows/ci.yml)
-[![PyPI - Version](https://img.shields.io/pypi/v/orchetto)](https://pypi.org/project/orchetto/)
+[![PyPI - Version](https://img.shields.io/pypi/v/orchetto?v=1)](https://pypi.org/project/orchetto/)
 ![Supported Python versions](https://img.shields.io/badge/python-3.14%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 

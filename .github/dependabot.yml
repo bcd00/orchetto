@@ -1,0 +1,36 @@
+# Dependabot version updates for orchetto.
+# Config reference:
+# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  # Python dependencies: pyproject.toml + uv.lock
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Keep the changelog and review queue tidy
+    commit-message:
+      prefix: "deps"
+    groups:
+      # Minor/patch bumps together to cut PR noise; majors stay separate
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 10
+
+  # GitHub Actions: covers every workflow under .github/workflows/,
+  # including the SHA-pinned actions (setup-uv, gh-action-pypi-publish)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+    groups:
+      # Bundle action bumps into one CI PR; they're low-risk as a batch
+      actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 10
