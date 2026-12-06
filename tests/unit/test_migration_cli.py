@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -10,6 +11,18 @@ from orchetto.cli import app
 
 runner = CliRunner()
 
+# Rich highlighters wrap individual words of a rendered option name in
+# separate ANSI escape sequences (e.g. "-dry-run" split across styled runs),
+# which breaks plain-substring assertions whenever colour output is forced
+# (GitHub Actions runners do this even under CliRunner).  Strip styling so
+# assertions are environment-independent.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _plain(output: str) -> str:
+    return _ANSI_RE.sub("", output)
+
+
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "ploomber"
 
 
@@ -17,9 +30,10 @@ class TestMigratePloomberCLI:
     def test_help(self) -> None:
         result = runner.invoke(app, ["migrate", "ploomber", "--help"])
         assert result.exit_code == 0
-        assert "--dry-run" in result.output
-        assert "--only" in result.output
-        assert "--force" in result.output
+        plain = _plain(result.output)
+        assert "--dry-run" in plain
+        assert "--only" in plain
+        assert "--force" in plain
 
     def test_migrate_basic(self, tmp_path: Path) -> None:
         out = tmp_path / "out"
