@@ -34,7 +34,7 @@ classifiers = [
 ]
 dependencies = [
     "filelock==3.29.5",
-    "typer==0.26.8",
+    "typer==0.29.3",
 ]
 
 [project.urls]
@@ -49,24 +49,24 @@ orchetto = "orchetto.cli:main"
 
 [project.optional-dependencies]
 dev = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.15.20",
+    "ruff==0.17.6",
     "ty==0.0.56",
-    "pyyaml==6.0.2",
+    "pyyaml==6.0.4",
 ]
 data = [
     "pandas==2.3.3",
 ]
 notebook = [
     "nbclient==0.11.0",
-    "nbformat==5.10.4",
-    "ipykernel==7.3.0",
-    "jupytext==1.17.2",
-    "nbconvert==7.17.1",
+    "nbformat==5.11.1",
+    "ipykernel==7.4.0",
+    "jupytext==1.19.7",
+    "nbconvert==7.17.2",
 ]
 migrate = [
-    "pyyaml==6.0.2",
+    "pyyaml==6.0.4",
 ]
 sql = [
     "duckdb==1.5.6",
