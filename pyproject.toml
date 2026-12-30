@@ -33,7 +33,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "filelock==3.29.5",
+    "filelock==4.3.0",
     "typer==0.26.8",
 ]
 
